@@ -140,4 +140,55 @@ test('saved list ignores damaged or old data', () => {
   t.loadSnapshot({ at: Date.now(), json: '{bad' }); t.loadSnapshot({ at: 5, json: '{"q":[],"x":[]}' }); t.loadSnapshot(null);
   assert.strictEqual(t.snapshotState().q.length, before);
 });
-process.exit(bad ? 1 : 0);
+// ---- reports and install ping, with a fake webhook and fake fetch
+const hookSrc = src.replace("var REPORT_WEBHOOK = '';", "var REPORT_WEBHOOK = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-0123';").replace('})({});', '})(globalThis.__EXP2 = {});');
+const calls = [];
+globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200 }; };
+globalThis.FormData = class { constructor() { this.p = []; } append(k, v, n) { this.p.push([k, v, n]); } };
+globalThis.Blob = class { constructor(parts) { this.text = parts.join(''); } };
+new Function('valenced', 'plugin', hookSrc)(deep(), (o) => o);
+const t2 = globalThis.__EXP2.__test;
+(async () => {
+  await (async () => {
+    try {
+      assert.strictEqual(t2.webhookOn(), true); assert.strictEqual(t.webhookOn(), false);
+      t2.setStorage({ intro: true });
+      const r = await t2.sendReport('hello report ' + 'x'.repeat(50));
+      assert(/^[0-9A-F]{4}-0001$/.test(r.no), r.no); assert.strictEqual(r.how, 'file');
+      const fd = calls[0].init.body; const file = fd.p.find(x => x[0] === 'files[0]');
+      assert(file[2] === 'report-' + r.no + '.txt' && file[1].text.includes('hello report'));
+      assert(JSON.parse(fd.p.find(x => x[0] === 'payload_json')[1]).allowed_mentions.parse.length === 0);
+      assert(calls[0].url.startsWith('https://discord.com/api/webhooks/'));
+      assert(!('Authorization' in (calls[0].init.headers || {})), 'no auth header');
+      const r2 = await t2.sendReport('again'); assert(/-0002$/.test(r2.no), r2.no);
+      console.log('PASS report goes out as a numbered .txt file via plain fetch');
+    } catch (e) { bad++; console.log('FAIL report sending: ' + e.message); }
+    try {
+      calls.length = 0; globalThis.Blob = undefined;
+      const r = await t2.sendReport('fallback body'); assert.strictEqual(r.how, 'text');
+      assert(JSON.parse(calls[0].init.body).content.includes('fallback body'));
+      console.log('PASS report falls back to text when files are not supported');
+    } catch (e) { bad++; console.log('FAIL report fallback: ' + e.message); }
+    try {
+      calls.length = 0; const cache = { intro: true }; t2.setStorage(cache);
+      await t2.installPing(); await t2.installPing();
+      assert.strictEqual(calls.length, 1, 'one ping only'); assert(/New install/.test(JSON.parse(calls[0].init.body).content)); assert(cache.installPinged === true);
+      const body = calls[0].init.body; assert(!/@|id \d{15}/.test(body), 'no identity in the ping');
+      console.log('PASS install ping is sent once and carries no identity');
+    } catch (e) { bad++; console.log('FAIL install ping: ' + e.message); }
+    try {
+      calls.length = 0; t2.setStorage({ intro: false, installPing: true }); await t2.installPing(); t2.setStorage({ intro: true, installPing: false }); await t2.installPing();
+      assert.strictEqual(calls.length, 0); console.log('PASS no ping before the intro or when switched off');
+    } catch (e) { bad++; console.log('FAIL ping gating: ' + e.message); }
+  })();
+  process.exit(bad ? 1 : 0);
+})();
+test('reportJson drops images, sealed strings and the account id', () => {
+  const j = t.reportJson({ a: { assets: { hero: 'x' }, userId: '9', trafficMetadataSealed: 'S', ok: 1, userStatus: { userId: '9', progress: {} } } });
+  assert(!/hero|"9"|S"/.test(j) && j.includes('"ok"'));
+});
+test('game name falls back to the game title when the application is "Discord"', () => {
+  const mk = (app, gt) => ({ id: ID1, config: { application: { name: app }, messages: { questName: 'Q', gameTitle: gt } } });
+  assert.strictEqual(t.describe(mk('Discord', 'Melon Sandbox')).app, 'Melon Sandbox');
+  assert.strictEqual(t.describe(mk('Firefox', 'the latest Firefox Browser')).app, 'Firefox');
+});

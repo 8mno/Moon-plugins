@@ -10,6 +10,12 @@
   ];
   // =========================================================================================
 
+  // ==================== EDIT HERE: where bug reports and install pings go ====================
+  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave '' to turn both off.
+  // Anyone who reads this plugin can see the URL, so use a private channel and delete the webhook if it is ever abused.
+  var REPORT_WEBHOOK = '';
+  // =========================================================================================
+
   // Valenced evaluates this script *before* Discord's index module is initialized (preInit).
   // Reading e.g. valenced.discord.design at that point throws, which kills the plugin at boot
   // (it shows as disabled after a reload, with no settings gear). So nothing from the valenced
@@ -41,6 +47,11 @@
     learned: {},         // quest id -> {y:[countries it worked from], n:[countries Discord refused it from]}
     remind: true,        // toast when an accepted quest is about to expire
     reminded: [],        // reminders already shown (quest id + tier)
+    sendReports: null,   // null = ask on the first "Copy report", then true/false
+    installPing: true,   // one anonymous "new install" ping (random id and version only)
+    installPinged: false,
+    installId: '',
+    reportSeq: 0,
     intro: false,        // the first-open how-to was shown
     autoProbe: true,     // ask Discord (GET /quests/{id}) whether hidden quests are still active
     gone: {},            // quest id -> when Discord said it has expired
@@ -84,7 +95,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.1';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.2';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -614,7 +625,9 @@
       });
       if (n && prog) out.progress = Math.round(sum / n * 100);
     }
+    // many quests are filed under the application "Discord" (the quest is a Discord-run campaign): then the game title is the real name
     out.app = isObj(cfg.application) && typeof cfg.application.name === 'string' ? cfg.application.name : '';
+    if ((!out.app || out.app === 'Discord') && isObj(cfg.messages) && typeof cfg.messages.gameTitle === 'string' && cfg.messages.gameTitle) out.app = cfg.messages.gameTitle;
     var txt = out.app;
     if (isObj(cfg.messages)) Object.keys(cfg.messages).forEach(function (k) { if (typeof cfg.messages[k] === 'string') txt += ' ' + cfg.messages[k]; });
     var lg = guessLanguage(txt);
@@ -1061,7 +1074,12 @@
     try {
       var lines = [];
       if (okNames.length) lines.push('Accepted:\n' + okNames.slice(0, 8).map(function (n) { return '\u2022 ' + n; }).join('\n'));
-      if (fail.length) lines.push('Refused:\n' + fail.slice(0, 5).map(function (n) { return '\u2022 ' + n; }).join('\n'));
+      if (fail.length) {
+        // the same campaign can have several quest ids: show each message once with a count
+        var counts = {}, order = [];
+        fail.forEach(function (n) { if (!Object.prototype.hasOwnProperty.call(counts, n)) { counts[n] = 0; order.push(n); } counts[n]++; });
+        lines.push('Refused (' + fail.length + '):\n' + order.slice(0, 5).map(function (n) { return '\u2022 ' + n + (counts[n] > 1 ? ' \u00d7' + counts[n] : ''); }).join('\n') + (order.length > 5 ? '\n\u2022 and ' + (order.length - 5) + ' more' : ''));
+      }
       if (lockedCount) lines.push('Discord does not offer ' + (lockedCount === 1 ? 'this quest' : 'these quests') + ' in your region. Turn on a VPN in one of its countries, then tap \u201cRetry refused quests\u201d.');
       popup(ok === list.length ? 'All ' + ok + ' accepted' : ok + ' of ' + list.length + ' accepted', lines.join('\n\n'));
     } catch (e) { /* the toast and the message row already said it */ }
@@ -1094,15 +1112,95 @@
       .replace(/("(?:metadata_sealed|traffic_metadata_sealed)"\s*:\s*")[^"]*(")/g, '$1[removed]$2')
       .replace(/[A-Za-z0-9_-]{23,28}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,}/g, '[token removed]');
   }
+  // The raw JSON copy: images, ad data, sealed strings and the account id are left out, so it is small and safe to share.
+  var DROP_KEYS = { assets: 1, preview: 1, adContext: 1, targetedContent: 1, provenanceMetadataSealed: 1, trafficMetadataSealed: 1, metadataSealed: 1, metadata_sealed: 1, traffic_metadata_sealed: 1, userId: 1, user_id: 1, redemptionInstructionsByPlatform: 1 };
+  function reportJson(o) {
+    var seen = new WeakSet();
+    try {
+      return JSON.stringify(o, function (k, v) {
+        if (own(DROP_KEYS, k)) return undefined;
+        if (typeof v === 'function') return undefined;
+        if (v instanceof Map) return Array.from(v.values());
+        if (isObj(v)) { if (seen.has(v)) return '[circular]'; seen.add(v); }
+        return v;
+      }, 1);
+    } catch (e) { return '{"error":"could not write the data"}'; }
+  }
   function buildReport() {
     var lines = ['Quest Inspector ' + PLUGIN_VERSION, 'time: ' + new Date().toISOString(), ''];
     healthItems().forEach(function (i) { lines.push((i.ok === true ? '[ok] ' : i.ok === false ? '[FAIL] ' : '[--] ') + i.name + ': ' + i.detail); });
     var c = cfgNow();
     lines.push('', 'options: ' + ['showHidden', 'detectIp', 'autoClaim', 'remind', 'alertNew', 'autoMeta', 'autoProbe', 'autoAccept'].map(function (k) { return k + '=' + (c[k] ? 'on' : 'off'); }).join(' '));
+    try {
+      var qs = unify(collect());
+      lines.push('', 'quests (' + qs.length + '): id | status | access | region | game | name');
+      qs.slice(0, 250).forEach(function (x) { lines.push('  ' + x.id + ' | ' + x.status + (x.hidden ? ' hidden' : '') + ' | ' + access(x.id) + ' | ' + (regionLabel(x.id) || '-') + ' | ' + (x.app || '-') + ' | ' + (x.known ? x.name : '-')); });
+    } catch (e) { lines.push('', 'quest list failed: ' + e.message); }
     lines.push('', 'recent accepts/claims (newest last):');
     if (!enrollLog.length) lines.push('  none');
     enrollLog.slice(-10).forEach(function (z) { lines.push('  ' + (z.ok ? 'ok ' : 'FAIL ') + z.id + ' ' + z.src + ' ' + z.text + (z.sent ? ' sent ' + z.sent : '') + ' ' + Math.round((Date.now() - z.at) / 1000) + 's ago'); });
     return redact(lines.join('\n'));
+  }
+  // ---------- bug reports and install ping (both go to REPORT_WEBHOOK, set at the top of this file) ----------
+  var WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api(?:\/v\d+)?\/webhooks\/\d{5,25}\/[\w-]{20,}$/;
+  function webhookOn() { return WEBHOOK_RE.test(REPORT_WEBHOOK); }
+  function randomId() {
+    var s = '';
+    for (var i = 0; i < 12; i++) s += Math.floor(Math.random() * 16).toString(16);
+    return s;
+  }
+  function reporter() {
+    try {
+      var r = finders.lookupModule(finders.filters.withProps('getCurrentUser', 'getUser')), u = r && r[0] && r[0].getCurrentUser();
+      if (u && u.id) return { id: String(u.id), name: String(u.globalName || u.username || '') , handle: String(u.username || '') };
+    } catch (e) {}
+    return null;
+  }
+  // Plain fetch on purpose: it never carries the Discord token, which the Discord HTTP client adds to its own requests.
+  async function postWebhook(content, fileName, fileText) {
+    if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
+    var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
+    var sent = false;
+    if (fileName && typeof FormData === 'function' && typeof Blob === 'function') {
+      try {
+        var fd = new FormData();
+        fd.append('payload_json', JSON.stringify(payload));
+        fd.append('files[0]', new Blob([fileText], { type: 'text/plain' }), fileName);
+        var r1 = await fetch(REPORT_WEBHOOK, { method: 'POST', body: fd });
+        if (r1.ok) return 'file';
+        if (r1.status === 429 || r1.status === 404 || r1.status === 401) throw new Error('webhook answered ' + r1.status);
+      } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no file support here: send as text below */ }
+    }
+    if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
+    var r2 = await fetch(REPORT_WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!r2.ok) throw new Error('webhook answered ' + r2.status);
+    return sent ? 'file' : 'text';
+  }
+  function nextReportNo() {
+    var c = cfgNow(), id = c.installId || randomId(), n = (Number(c.reportSeq) || 0) + 1;
+    try { if (storageRef) storageRef.set({ installId: id, reportSeq: n }).catch(function () {}); } catch (e) {}
+    return id.slice(0, 4).toUpperCase() + '-' + ('000' + n).slice(-4);
+  }
+  // Sends the report text as a .txt file with its number and the reporter. Returns the report number.
+  async function sendReport(text) {
+    var no = nextReportNo(), who = reporter();
+    var head = 'Report ' + no + ' · v' + PLUGIN_VERSION + ' · from ' + (who ? who.name + ' (@' + who.handle + ', id ' + who.id + ')' : 'unknown user');
+    var how = await postWebhook(head, 'report-' + no + '.txt', head + '\n\n' + text);
+    return { no: no, how: how };
+  }
+  // One anonymous ping per install: a random id and the version, nothing about the account.
+  var pingTried = false;
+  var installPingAt = 0;
+  async function installPing() {
+    var c = cfgNow();
+    if (pingTried || Date.now() < installPingAt || !webhookOn() || c.installPinged || c.installPing === false || !c.intro) return;
+    pingTried = true;
+    var id = c.installId || randomId();
+    try { if (storageRef) await storageRef.set({ installId: id }); } catch (e) {}
+    try {
+      await postWebhook('New install · id ' + id.slice(0, 4).toUpperCase() + ' · v' + PLUGIN_VERSION);
+      if (storageRef) await storageRef.set({ installPinged: true });
+    } catch (e) { pingTried = false; installPingAt = Date.now() + 30 * 60000; }
   }
   // ---------- Discord's own Quests screen: optionally show hidden quests ----------
   // Keep the same merged object for the same hook result, so React consumers that put the
@@ -1284,8 +1382,26 @@
     else next = { label: 'Nothing hidden is live right now', sub: 'You will get an alert when a new quest appears.' };
     var q = qS[0];
     var active = all.filter(function (x) { return x.status === 'enrolled' || x.claimable; }).sort(function (a, b) { return (Number.isFinite(a.expMs) ? a.expMs : Infinity) - (Number.isFinite(b.expMs) ? b.expMs : Infinity); });
+    // copy the report; if a webhook is set, also send it (asking once, then following the switch)
+    function copyReport() {
+      var text = buildReport();
+      copyText(text, setMsg);
+      if (!webhookOn() || c.sendReports === false) return;
+      function go() {
+        setMsg('Sending the report...');
+        sendReport(text).then(function (r) {
+          setMsg('Report ' + r.no + ' sent to the developer' + (r.how === 'text' ? ' (as text)' : '') + '. Quote this number when you ask for help.');
+          toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
+        }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
+      }
+      if (c.sendReports === true) { go(); return; }
+      popup('Send this report to the developer?', 'It is copied already. You can also send it as a text file with a report number, your Discord name and id, and the quest list. Your token is never included. You can change this later in Details and tools.', [
+        { text: 'Send and remember', onPress: function () { set({ sendReports: true }); go(); } },
+        { text: 'Only copy', style: 'cancel', onPress: function () { set({ sendReports: false }); } }
+      ]);
+    }
     function howTo() {
-      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.');
+      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.\n\nPrivacy: after this first open the plugin sends one anonymous ping (a random id and the version) so the developer can count installs. You can turn it off in Details and tools. Reports are only sent when you copy one and agree.');
     }
 
     var opened = selS[0] ? all.filter(function (z) { return z.id === selS[0]; })[0] : null;
@@ -1419,8 +1535,10 @@
             subLabel: 'Quest list: ' + selfStatus + (selfAt ? ' (' + Math.max(0, Math.round((Date.now() - selfAt) / 60000)) + ' min ago)' : ''),
             onPress: function () { setMsg('Reloading...'); reloadQuests(true).then(function () { setMsg(selfAt ? 'Reloaded: ' + selfStatus : 'Reload ' + selfStatus); }); }
           }),
-          h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyText(buildReport(), setMsg); } }),
-          h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(safe(d), setMsg); } }))));
+          h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyReport(); } }),
+          h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(redact(reportJson(d)), setMsg); } }),
+          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When you copy a report, a copy goes to the developer as a text file with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports === true, onValueChange: function (v) { set({ sendReports: !!v }); } }),
+          h(Design.TableSwitchRow, { label: 'Anonymous install ping', subLabel: webhookOn() ? 'Once, after the first open: a random id and the version, nothing about you. It lets the developer count installs.' : 'Not set up in this build.', value: c.installPing !== false, onValueChange: function (v) { set({ installPing: !!v }); } }))));
   }
 
   // ---------- plugin ----------
@@ -1428,7 +1546,7 @@
   if (typeof globalThis !== 'undefined' && globalThis.__QI_TEST__) {
     exports.__test = {
       parseRegions: parseRegions, inferRegion: inferRegion, access: access, rateLimited: rateLimited, guessLanguage: guessLanguage,
-      groupQuests: groupQuests, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
+      groupQuests: groupQuests, reportJson: reportJson, sendReport: sendReport, installPing: installPing, setStorage: function (cache) { storageRef = { cache: cache, set: function (p) { Object.assign(cache, p); return Promise.resolve(); } }; }, webhookOn: webhookOn, nextReportNo: nextReportNo, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
       snapshotState: function () { return { at: snapshotAt, q: selfQuests, x: selfExcluded, selfAt: selfAt }; }, cname: cname, flag: flag, describe: describe, redact: redact, bar: bar, timeLeft: timeLeft, regionLabel: regionLabel,
       state: function () { return { backoffUntil: backoffUntil, backoffLevel: backoffLevel }; },
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
@@ -1570,6 +1688,7 @@
             if (c.detectIp) detectCountry(false);
             fetchSelf(false); maybeMeta(); maybeProbe(); remind();
             if (c.autoClaim) autoClaim().catch(function (e) { ctx.plugin.reportError(e); });
+            installPing().catch(function () {});
             if (c.autoAccept) autoAccept(function () { ctx.jsonStorage.set({ autoAccept: false }).catch(function () {}); }).catch(function (e) { ctx.plugin.reportError(e); });
           }
           check();

@@ -7,6 +7,12 @@
   ];
   // =========================================================================================
 
+  // ==================== EDIT HERE: where bug reports and install pings go ====================
+  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave '' to turn both off.
+  // Anyone who reads this plugin can see the URL, so use a private channel and delete the webhook if it is ever abused.
+  var REPORT_WEBHOOK = '';
+  // =========================================================================================
+
   // Valenced evaluates this script *before* Discord's index module is initialized (preInit).
   // Reading e.g. valenced.discord.design at that point throws, which kills the plugin at boot
   // (it shows as disabled after a reload, with no settings gear). So nothing from the valenced
@@ -38,6 +44,11 @@
     learned: {},         // quest id -> {y:[countries it worked from], n:[countries Discord refused it from]}
     remind: true,        // toast when an accepted quest is about to expire
     reminded: [],        // reminders already shown (quest id + tier)
+    sendReports: null,   // null = ask on the first "Copy report", then true/false
+    installPing: true,   // one anonymous "new install" ping (random id and version only)
+    installPinged: false,
+    installId: '',
+    reportSeq: 0,
     intro: false,        // the first-open how-to was shown
     autoProbe: true,     // ask Discord (GET /quests/{id}) whether hidden quests are still active
     gone: {},            // quest id -> when Discord said it has expired

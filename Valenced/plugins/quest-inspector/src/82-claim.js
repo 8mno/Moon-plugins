@@ -142,7 +142,12 @@
     try {
       var lines = [];
       if (okNames.length) lines.push('Accepted:\n' + okNames.slice(0, 8).map(function (n) { return '\u2022 ' + n; }).join('\n'));
-      if (fail.length) lines.push('Refused:\n' + fail.slice(0, 5).map(function (n) { return '\u2022 ' + n; }).join('\n'));
+      if (fail.length) {
+        // the same campaign can have several quest ids: show each message once with a count
+        var counts = {}, order = [];
+        fail.forEach(function (n) { if (!Object.prototype.hasOwnProperty.call(counts, n)) { counts[n] = 0; order.push(n); } counts[n]++; });
+        lines.push('Refused (' + fail.length + '):\n' + order.slice(0, 5).map(function (n) { return '\u2022 ' + n + (counts[n] > 1 ? ' \u00d7' + counts[n] : ''); }).join('\n') + (order.length > 5 ? '\n\u2022 and ' + (order.length - 5) + ' more' : ''));
+      }
       if (lockedCount) lines.push('Discord does not offer ' + (lockedCount === 1 ? 'this quest' : 'these quests') + ' in your region. Turn on a VPN in one of its countries, then tap \u201cRetry refused quests\u201d.');
       popup(ok === list.length ? 'All ' + ok + ' accepted' : ok + ' of ' + list.length + ' accepted', lines.join('\n\n'));
     } catch (e) { /* the toast and the message row already said it */ }

@@ -134,8 +134,26 @@
     else next = { label: 'Nothing hidden is live right now', sub: 'You will get an alert when a new quest appears.' };
     var q = qS[0];
     var active = all.filter(function (x) { return x.status === 'enrolled' || x.claimable; }).sort(function (a, b) { return (Number.isFinite(a.expMs) ? a.expMs : Infinity) - (Number.isFinite(b.expMs) ? b.expMs : Infinity); });
+    // copy the report; if a webhook is set, also send it (asking once, then following the switch)
+    function copyReport() {
+      var text = buildReport();
+      copyText(text, setMsg);
+      if (!webhookOn() || c.sendReports === false) return;
+      function go() {
+        setMsg('Sending the report...');
+        sendReport(text).then(function (r) {
+          setMsg('Report ' + r.no + ' sent to the developer' + (r.how === 'text' ? ' (as text)' : '') + '. Quote this number when you ask for help.');
+          toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
+        }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
+      }
+      if (c.sendReports === true) { go(); return; }
+      popup('Send this report to the developer?', 'It is copied already. You can also send it as a text file with a report number, your Discord name and id, and the quest list. Your token is never included. You can change this later in Details and tools.', [
+        { text: 'Send and remember', onPress: function () { set({ sendReports: true }); go(); } },
+        { text: 'Only copy', style: 'cancel', onPress: function () { set({ sendReports: false }); } }
+      ]);
+    }
     function howTo() {
-      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.');
+      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.\n\nPrivacy: after this first open the plugin sends one anonymous ping (a random id and the version) so the developer can count installs. You can turn it off in Details and tools. Reports are only sent when you copy one and agree.');
     }
 
     var opened = selS[0] ? all.filter(function (z) { return z.id === selS[0]; })[0] : null;
@@ -269,7 +287,9 @@
             subLabel: 'Quest list: ' + selfStatus + (selfAt ? ' (' + Math.max(0, Math.round((Date.now() - selfAt) / 60000)) + ' min ago)' : ''),
             onPress: function () { setMsg('Reloading...'); reloadQuests(true).then(function () { setMsg(selfAt ? 'Reloaded: ' + selfStatus : 'Reload ' + selfStatus); }); }
           }),
-          h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyText(buildReport(), setMsg); } }),
-          h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(safe(d), setMsg); } }))));
+          h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyReport(); } }),
+          h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(redact(reportJson(d)), setMsg); } }),
+          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When you copy a report, a copy goes to the developer as a text file with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports === true, onValueChange: function (v) { set({ sendReports: !!v }); } }),
+          h(Design.TableSwitchRow, { label: 'Anonymous install ping', subLabel: webhookOn() ? 'Once, after the first open: a random id and the version, nothing about you. It lets the developer count installs.' : 'Not set up in this build.', value: c.installPing !== false, onValueChange: function (v) { set({ installPing: !!v }); } }))));
   }
 

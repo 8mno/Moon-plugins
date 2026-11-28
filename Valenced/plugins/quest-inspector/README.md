@@ -12,6 +12,13 @@ quest details (tracker), country, live checks, regions, reading a quest, loading
 fills the screen at start), recording and accepting, claiming and auto-accept, health check and report, Discord's own
 Quests screen, the settings screen, then `start()`.
 
+## Reports and install ping
+
+Set `REPORT_WEBHOOK` at the top of `src/00-header.js` (a Discord webhook URL). While it is empty both are off.
+"Copy report" copies the text and, if the user agrees, sends it to the webhook as `report-<number>.txt` with the reporter's
+Discord name and id (never the token). Once after the first open the plugin posts an anonymous "New install" message
+(random id and version). The URL is readable by anyone who opens the plugin, so use a private channel.
+
 ## Test
 
 - `node build.js` rebuilds `index.js`; `node build.js --check` fails if it is out of date.

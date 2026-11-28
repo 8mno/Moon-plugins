@@ -34,7 +34,9 @@
       });
       if (n && prog) out.progress = Math.round(sum / n * 100);
     }
+    // many quests are filed under the application "Discord" (the quest is a Discord-run campaign): then the game title is the real name
     out.app = isObj(cfg.application) && typeof cfg.application.name === 'string' ? cfg.application.name : '';
+    if ((!out.app || out.app === 'Discord') && isObj(cfg.messages) && typeof cfg.messages.gameTitle === 'string' && cfg.messages.gameTitle) out.app = cfg.messages.gameTitle;
     var txt = out.app;
     if (isObj(cfg.messages)) Object.keys(cfg.messages).forEach(function (k) { if (typeof cfg.messages[k] === 'string') txt += ' ' + cfg.messages[k]; });
     var lg = guessLanguage(txt);
