@@ -217,3 +217,25 @@ test('game name falls back to the game title when the application is "Discord"',
 
   process.exit(bad ? 1 : 0);
 })();
+
+test('applyStatusUpdate patches the matching quest in place and leaves others alone', () => {
+  t.setQuests([{ id: ID1, userStatus: { enrolledAt: 'a' } }, { id: ID2, userStatus: {} }], [{ id: ID3 }]);
+  assert.strictEqual(t.applyStatusUpdate({ quest_id: ID1, completed_at: '2026-01-01', progress: { WATCH_VIDEO: { value: 600 } } }), true);
+  const st = t.snapshotState();
+  assert.strictEqual(st.q[0].userStatus.enrolledAt, 'a'); assert.strictEqual(st.q[0].userStatus.completedAt, '2026-01-01');
+  assert.deepStrictEqual(st.q[0].userStatus.progress, { WATCH_VIDEO: { value: 600 } });
+  assert.deepStrictEqual(st.q[1].userStatus, {});
+  assert.strictEqual(t.applyStatusUpdate({ quest_id: ID3, claimed_at: 'z' }), true, 'also patches an excluded/hidden stub');
+  assert.strictEqual(st.x[0].userStatus.claimedAt, 'z');
+});
+test('applyStatusUpdate ignores junk and unknown ids', () => {
+  t.setQuests([{ id: ID1 }], []);
+  assert.strictEqual(t.applyStatusUpdate(null), false);
+  assert.strictEqual(t.applyStatusUpdate({ completed_at: 'x' }), false, 'no quest_id');
+  assert.strictEqual(t.applyStatusUpdate({ quest_id: '999999999999999' }), false, 'id not in either list');
+});
+test('the completion-update blocked-until timestamp can be read back', () => {
+  t.setBlocked(0); assert.strictEqual(t.pushState().blockedUntil, 0);
+  t.setBlocked(Date.now() + 60000); assert(t.pushState().blockedUntil > Date.now());
+  t.setBlocked(0);
+});

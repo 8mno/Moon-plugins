@@ -12,6 +12,15 @@ quest details (tracker), country, live checks, regions, reading a quest, loading
 fills the screen at start), recording and accepting, claiming and auto-accept, health check and report, Discord's own
 Quests screen, the settings screen, then `start()`.
 
+## Push updates
+
+The plugin subscribes to Discord's own gateway events (`QUESTS_USER_STATUS_UPDATE`, `QUESTS_USER_COMPLETION_UPDATE`)
+through `V.discord.flux.onFluxEventDispatched` and patches progress, completion and claims into its cache the
+moment Discord sends them, instead of waiting for the next poll. This is additive: a brand new quest still needs a
+real `GET /quests/@me`, so the usual polling keeps running underneath as the only way to notice one appearing. If
+the hook isn't available (wrong Valenced version, API renamed), it's skipped silently and polling alone still
+works; the health check's "Push updates" row says whether it's hooked and how many updates it has seen.
+
 ## Bug reports
 
 Run `node obfuscateWebhook.js '<your Discord webhook URL>'` and paste the `WEBHOOK_PARTS` line it prints into

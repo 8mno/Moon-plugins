@@ -29,6 +29,7 @@
   var RN = lazy(function () { return V.react.ReactNative; });
   var Design = lazy(function () { return V.discord.design.Design; });
   var finders = lazy(function () { return V.modules.finders; });
+  var flux = lazy(function () { return V.discord.flux; });
   function h() { return React.createElement.apply(null, arguments); }
 
   var DEFAULTS = {

@@ -42,7 +42,7 @@
   }
   var claiming = false;
   async function autoClaim() {
-    if (claiming || !listFresh() || Date.now() < backoffUntil) return;
+    if (claiming || !listFresh() || Date.now() < questBlockedUntil || Date.now() < backoffUntil) return;
     var todo = unify(collect()).filter(function (x) { return x.claimable && claimDue(x); });
     if (!todo.length) return;
     claiming = true;
@@ -91,7 +91,7 @@
   async function autoAccept(onStop) {
     var c = cfgNow();
     // needs a list loaded by the plugin in the last 20 minutes: the saved copy is never enough
-    if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil) return;
+    if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil || Date.now() < questBlockedUntil) return;
     var base = new Set(Array.isArray(c.aaBase) ? c.aaBase : []);
     var todo = unify(collect()).filter(function (x) {
       if (base.has(x.id) || LIVE_STATUSES.indexOf(x.status) < 0) return false;

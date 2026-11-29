@@ -32,6 +32,7 @@
   var RN = lazy(function () { return V.react.ReactNative; });
   var Design = lazy(function () { return V.discord.design.Design; });
   var finders = lazy(function () { return V.modules.finders; });
+  var flux = lazy(function () { return V.discord.flux; });
   function h() { return React.createElement.apply(null, arguments); }
 
   var DEFAULTS = {
@@ -98,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.5';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.6';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -679,6 +680,30 @@
   // true when the list is recent enough to act on: loaded by the plugin, or a saved copy from the last few minutes
   function listFresh() { return selfAt > 0 || (snapshotAt > 0 && Date.now() - snapshotAt < SNAPSHOT_FRESH); }
   var selfQuests = [], selfExcluded = [], selfAt = 0, selfTried = 0, selfStatus = 'not loaded yet', selfLoading = null;
+  // ---- push updates from Discord's own gateway connection (QUESTS_USER_STATUS_UPDATE etc.), instead of only polling ----
+  var pushHooked = false, pushSeen = 0, pushAt = 0, questBlockedUntil = 0;
+  // Finds the matching quest by id in our own two lists and patches in the fresh fields. Never adds or removes a
+  // quest (a brand new one still needs a real GET), so this never substitutes for fetchSelf, only keeps what we
+  // already have current between those loads.
+  function applyStatusUpdate(u) {
+    if (!isObj(u) || !u.quest_id) return false;
+    var id = String(u.quest_id), patch = {};
+    // only copy fields Discord actually sent, so a field this event doesn't carry never erases what we already had
+    if (u.enrolled_at !== undefined) patch.enrolledAt = u.enrolled_at;
+    if (u.completed_at !== undefined) patch.completedAt = u.completed_at;
+    if (u.claimed_at !== undefined) patch.claimedAt = u.claimed_at;
+    if (isObj(u.progress)) patch.progress = u.progress;
+    var hit = false;
+    [selfQuests, selfExcluded].forEach(function (list) {
+      list.forEach(function (q) {
+        if (q.id !== id) return;
+        hit = true;
+        q.userStatus = Object.assign({}, isObj(q.userStatus) ? q.userStatus : {}, patch);
+      });
+    });
+    if (hit) { pushSeen++; pushAt = Date.now(); saveSnapshot(); }
+    return hit;
+  }
   function fetchSelf(force) {
     if (selfLoading) return selfLoading;
     // while only the saved copy exists, a short wait applies: the first real load must not be postponed for half an hour
@@ -979,7 +1004,7 @@
   }
   var claiming = false;
   async function autoClaim() {
-    if (claiming || !listFresh() || Date.now() < backoffUntil) return;
+    if (claiming || !listFresh() || Date.now() < questBlockedUntil || Date.now() < backoffUntil) return;
     var todo = unify(collect()).filter(function (x) { return x.claimable && claimDue(x); });
     if (!todo.length) return;
     claiming = true;
@@ -1028,7 +1053,7 @@
   async function autoAccept(onStop) {
     var c = cfgNow();
     // needs a list loaded by the plugin in the last 20 minutes: the saved copy is never enough
-    if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil) return;
+    if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil || Date.now() < questBlockedUntil) return;
     var base = new Set(Array.isArray(c.aaBase) ? c.aaBase : []);
     var todo = unify(collect()).filter(function (x) {
       if (base.has(x.id) || LIVE_STATUSES.indexOf(x.status) < 0) return false;
@@ -1569,7 +1594,10 @@
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
       setRegions: function (m) { regionMap = m; replacedBy = {}; },
       setUser: function (codes) { userRegion = { codes: codes, n: codes.length, from: 'ip', guess: [] }; },
-      setLearned: function (m) { learnedMap = m; }
+      setLearned: function (m) { learnedMap = m; }, applyStatusUpdate: applyStatusUpdate,
+      setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
+      pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
+      setBlocked: function (t) { questBlockedUntil = t; }
     };
   }
   exports.default = plugin({
@@ -1590,6 +1618,23 @@
           if (m) setTimeout(function () { try { Promise.resolve(m.fetchCurrentQuests()).catch(function () {}); } catch (e) {} }, 0);
         } catch (e) { /* never break the screen */ }
       }
+
+      // Discord pushes quest changes over the gateway as they happen; apply them straight to our cache instead
+      // of waiting for the next poll. This is additive only: a brand new quest still needs a real GET, so polling
+      // keeps running underneath as the safety net (and the only thing that notices a quest appearing or vanishing).
+      try {
+        if (typeof flux.onFluxEventDispatched === 'function') {
+          cleanup(flux.onFluxEventDispatched('QUESTS_USER_STATUS_UPDATE', function (payload) {
+            try { applyStatusUpdate(payload && payload.user_status); } catch (e) {}
+            return payload;
+          }));
+          cleanup(flux.onFluxEventDispatched('QUESTS_USER_COMPLETION_UPDATE', function (payload) {
+            try { var t = Date.parse(payload && payload.quest_enrollment_blocked_until); if (Number.isFinite(t)) questBlockedUntil = t; } catch (e) {}
+            return payload;
+          }));
+          pushHooked = true;
+        }
+      } catch (e) { pushHooked = false; }
 
       // observe Discord's quest hooks; optionally merge hidden quests into the native list
       cleanup(finders.getModules(

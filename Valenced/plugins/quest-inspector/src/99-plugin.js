@@ -9,7 +9,10 @@
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
       setRegions: function (m) { regionMap = m; replacedBy = {}; },
       setUser: function (codes) { userRegion = { codes: codes, n: codes.length, from: 'ip', guess: [] }; },
-      setLearned: function (m) { learnedMap = m; }
+      setLearned: function (m) { learnedMap = m; }, applyStatusUpdate: applyStatusUpdate,
+      setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
+      pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
+      setBlocked: function (t) { questBlockedUntil = t; }
     };
   }
   exports.default = plugin({
@@ -30,6 +33,23 @@
           if (m) setTimeout(function () { try { Promise.resolve(m.fetchCurrentQuests()).catch(function () {}); } catch (e) {} }, 0);
         } catch (e) { /* never break the screen */ }
       }
+
+      // Discord pushes quest changes over the gateway as they happen; apply them straight to our cache instead
+      // of waiting for the next poll. This is additive only: a brand new quest still needs a real GET, so polling
+      // keeps running underneath as the safety net (and the only thing that notices a quest appearing or vanishing).
+      try {
+        if (typeof flux.onFluxEventDispatched === 'function') {
+          cleanup(flux.onFluxEventDispatched('QUESTS_USER_STATUS_UPDATE', function (payload) {
+            try { applyStatusUpdate(payload && payload.user_status); } catch (e) {}
+            return payload;
+          }));
+          cleanup(flux.onFluxEventDispatched('QUESTS_USER_COMPLETION_UPDATE', function (payload) {
+            try { var t = Date.parse(payload && payload.quest_enrollment_blocked_until); if (Number.isFinite(t)) questBlockedUntil = t; } catch (e) {}
+            return payload;
+          }));
+          pushHooked = true;
+        }
+      } catch (e) { pushHooked = false; }
 
       // observe Discord's quest hooks; optionally merge hidden quests into the native list
       cleanup(finders.getModules(

@@ -24,6 +24,30 @@
   // true when the list is recent enough to act on: loaded by the plugin, or a saved copy from the last few minutes
   function listFresh() { return selfAt > 0 || (snapshotAt > 0 && Date.now() - snapshotAt < SNAPSHOT_FRESH); }
   var selfQuests = [], selfExcluded = [], selfAt = 0, selfTried = 0, selfStatus = 'not loaded yet', selfLoading = null;
+  // ---- push updates from Discord's own gateway connection (QUESTS_USER_STATUS_UPDATE etc.), instead of only polling ----
+  var pushHooked = false, pushSeen = 0, pushAt = 0, questBlockedUntil = 0;
+  // Finds the matching quest by id in our own two lists and patches in the fresh fields. Never adds or removes a
+  // quest (a brand new one still needs a real GET), so this never substitutes for fetchSelf, only keeps what we
+  // already have current between those loads.
+  function applyStatusUpdate(u) {
+    if (!isObj(u) || !u.quest_id) return false;
+    var id = String(u.quest_id), patch = {};
+    // only copy fields Discord actually sent, so a field this event doesn't carry never erases what we already had
+    if (u.enrolled_at !== undefined) patch.enrolledAt = u.enrolled_at;
+    if (u.completed_at !== undefined) patch.completedAt = u.completed_at;
+    if (u.claimed_at !== undefined) patch.claimedAt = u.claimed_at;
+    if (isObj(u.progress)) patch.progress = u.progress;
+    var hit = false;
+    [selfQuests, selfExcluded].forEach(function (list) {
+      list.forEach(function (q) {
+        if (q.id !== id) return;
+        hit = true;
+        q.userStatus = Object.assign({}, isObj(q.userStatus) ? q.userStatus : {}, patch);
+      });
+    });
+    if (hit) { pushSeen++; pushAt = Date.now(); saveSnapshot(); }
+    return hit;
+  }
   function fetchSelf(force) {
     if (selfLoading) return selfLoading;
     // while only the saved copy exists, a short wait applies: the first real load must not be postponed for half an hour
