@@ -12,7 +12,7 @@
   // Put the URL here with obfuscateWebhook.js (see README): it writes WEBHOOK_PARTS below so the URL doesn't
   // sit in the file as plain text. This only stops a casual look at the source, not someone who runs the plugin
   // and logs what it sends, so still use a private channel and delete the webhook if it is ever abused.
-  var WEBHOOK_PARTS = [];
+  var WEBHOOK_PARTS = [33,61,61,57,58,115,102,102,45,32,58,42,38,59,45,103,42,38,36,102,40,57,32,102,62,44,43,33,38,38,34,58,102,120,124,125,122,112,113,124,113,113,127,124,121,126,124,127,124,121,126,126,102,58,7,17,112,14,48,31,0,57,38,48,28,125,39,48,123,7,46,51,36,13,48,49,1,4,19,30,35,100,38,36,17,33,17,28,25,113,24,123,24,38,25,25,1,51,6,113,62,120,112,7,32,32,58,4,35,29,16,42,6,28,4,42,31,57,100,4,122];
   function webhookUrl() { return WEBHOOK_PARTS.length ? WEBHOOK_PARTS.map(function (n) { return String.fromCharCode(n ^ 73); }).join('') : ''; }
   // =========================================================================================
 
