@@ -439,7 +439,7 @@
           }
         },
         "0.9.5": {
-          "url": "https://YOURNAME.github.io/REPO/Valenced/pool/moon.quest-inspector@0.9.5.zip",
+          "url": "https://8mno.github.io/Moon-plugins/Valenced/pool/moon.quest-inspector@0.9.5.zip",
           "sha256": "f285b60cc6a72758d7588795e3c9a4ece3c559dd80f7db8119f78d679650f7cb",
           "size": 36616,
           "dependencies": {
