@@ -12,12 +12,22 @@ quest details (tracker), country, live checks, regions, reading a quest, loading
 fills the screen at start), recording and accepting, claiming and auto-accept, health check and report, Discord's own
 Quests screen, the settings screen, then `start()`.
 
-## Reports and install ping
+## Bug reports
 
-Set `REPORT_WEBHOOK` at the top of `src/00-header.js` (a Discord webhook URL). While it is empty both are off.
-"Copy report" copies the text and, if the user agrees, sends it to the webhook as `report-<number>.txt` with the reporter's
-Discord name and id (never the token). Once after the first open the plugin posts an anonymous "New install" message
-(random id and version). The URL is readable by anyone who opens the plugin, so use a private channel.
+Run `node obfuscateWebhook.js '<your Discord webhook URL>'` and paste the `WEBHOOK_PARTS` line it prints into
+`src/00-header.js`. This only keeps the URL from sitting in the file as plain text; it does not hide it from
+someone who runs the plugin and logs what it sends, so still use a private channel and delete the webhook if it
+is ever abused. While `WEBHOOK_PARTS` is empty, reporting is off.
+
+"Copy report" always copies the text, and sends it too (as `report-<number>.txt`, with the reporter's Discord name
+and id, never the token) unless the "Send reports to the developer" switch in Details and tools is turned off.
+
+## Install count
+
+No server of ours is involved: it uses a free, keyless counter (countapi.mileshilliard.com's drop-in replacement
+for the old countapi.xyz). The first time a user opens the plugin it adds 1 under one shared key for every
+install; nothing about the account is sent. The "People who installed this plugin" row reads the same total
+without adding to it. A switch in Details and tools turns this off per user.
 
 ## Test
 

@@ -1,6 +1,6 @@
   // ---------- bug reports and install ping (both go to REPORT_WEBHOOK, set at the top of this file) ----------
   var WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api(?:\/v\d+)?\/webhooks\/\d{5,25}\/[\w-]{20,}$/;
-  function webhookOn() { return WEBHOOK_RE.test(REPORT_WEBHOOK); }
+  function webhookOn() { return WEBHOOK_RE.test(webhookUrl()); }
   function randomId() {
     var s = '';
     for (var i = 0; i < 12; i++) s += Math.floor(Math.random() * 16).toString(16);
@@ -15,6 +15,7 @@
   }
   // Plain fetch on purpose: it never carries the Discord token, which the Discord HTTP client adds to its own requests.
   async function postWebhook(content, fileName, fileText) {
+    var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
     var sent = false;
@@ -23,13 +24,13 @@
         var fd = new FormData();
         fd.append('payload_json', JSON.stringify(payload));
         fd.append('files[0]', new Blob([fileText], { type: 'text/plain' }), fileName);
-        var r1 = await fetch(REPORT_WEBHOOK, { method: 'POST', body: fd });
+        var r1 = await fetch(url, { method: 'POST', body: fd });
         if (r1.ok) return 'file';
         if (r1.status === 429 || r1.status === 404 || r1.status === 401) throw new Error('webhook answered ' + r1.status);
       } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no file support here: send as text below */ }
     }
     if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
-    var r2 = await fetch(REPORT_WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!r2.ok) throw new Error('webhook answered ' + r2.status);
     return sent ? 'file' : 'text';
   }
@@ -45,17 +46,30 @@
     var how = await postWebhook(head, 'report-' + no + '.txt', head + '\n\n' + text);
     return { no: no, how: how };
   }
-  // One anonymous ping per install: a random id and the version, nothing about the account.
-  var pingTried = false;
-  var installPingAt = 0;
-  async function installPing() {
+  // ---------- install count, no server of our own ----------
+  // A free public counter (countapi.mileshilliard.com, the community drop-in for the old countapi.xyz):
+  // GET .../hit/<key> adds 1 and returns the new total, GET .../get/<key> reads it without adding.
+  // One key per plugin so every install shares the same count; nothing about the account is sent.
+  var INSTALLS_KEY = 'moon-quest-inspector/installs';
+  function installsOn() { return typeof fetch === 'function'; }
+  function countapi(verb) {
+    return fetch('https://countapi.mileshilliard.com/api/v1/' + verb + '/' + INSTALLS_KEY, { method: 'GET' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('counter answered ' + r.status)); })
+      .then(function (b) { var n = Number(b && b.value); return Number.isFinite(n) ? n : null; });
+  }
+  var countedTried = false, countReadAt = 0, countCache = null;
+  // Adds 1 the first time this install opens the plugin (never again, kept in storage so a reload does not double-count).
+  async function countInstall() {
     var c = cfgNow();
-    if (pingTried || Date.now() < installPingAt || !webhookOn() || c.installPinged || c.installPing === false || !c.intro) return;
-    pingTried = true;
-    var id = c.installId || randomId();
-    try { if (storageRef) await storageRef.set({ installId: id }); } catch (e) {}
-    try {
-      await postWebhook('New install · id ' + id.slice(0, 4).toUpperCase() + ' · v' + PLUGIN_VERSION);
-      if (storageRef) await storageRef.set({ installPinged: true });
-    } catch (e) { pingTried = false; installPingAt = Date.now() + 30 * 60000; }
+    if (countedTried || !installsOn() || c.installCounted || c.installCount === false || !c.intro) return;
+    countedTried = true;
+    try { var n = await countapi('hit'); if (storageRef) await storageRef.set({ installCounted: true }); countCache = n; countReadAt = Date.now(); }
+    catch (e) { countedTried = false; }
+  }
+  // Reads the total without adding to it, at most once every 10 minutes (the settings screen calls this, not the tick).
+  function readInstallCount() {
+    if (!installsOn() || Date.now() - countReadAt < 10 * 60000) return countCache;
+    countReadAt = Date.now();
+    countapi('get').then(function (n) { if (n != null) countCache = n; }).catch(function () {});
+    return countCache;
   }

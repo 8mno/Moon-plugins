@@ -10,10 +10,13 @@
   ];
   // =========================================================================================
 
-  // ==================== EDIT HERE: where bug reports and install pings go ====================
-  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave '' to turn both off.
-  // Anyone who reads this plugin can see the URL, so use a private channel and delete the webhook if it is ever abused.
-  var REPORT_WEBHOOK = '';
+  // ==================== EDIT HERE: where bug reports go ====================
+  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave the array empty to turn it off.
+  // Put the URL here with obfuscateWebhook.js (see README): it writes WEBHOOK_PARTS below so the URL doesn't
+  // sit in the file as plain text. This only stops a casual look at the source, not someone who runs the plugin
+  // and logs what it sends, so still use a private channel and delete the webhook if it is ever abused.
+  var WEBHOOK_PARTS = [];
+  function webhookUrl() { return WEBHOOK_PARTS.length ? WEBHOOK_PARTS.map(function (n) { return String.fromCharCode(n ^ 73); }).join('') : ''; }
   // =========================================================================================
 
   // Valenced evaluates this script *before* Discord's index module is initialized (preInit).
@@ -48,8 +51,8 @@
     remind: true,        // toast when an accepted quest is about to expire
     reminded: [],        // reminders already shown (quest id + tier)
     sendReports: null,   // null = ask on the first "Copy report", then true/false
-    installPing: true,   // one anonymous "new install" ping (random id and version only)
-    installPinged: false,
+    installCount: true,  // count this install in the public install counter (see src/86-support.js)
+    installCounted: false,
     installId: '',
     reportSeq: 0,
     intro: false,        // the first-open how-to was shown
@@ -95,7 +98,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.2';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.3';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -1143,7 +1146,7 @@
   }
   // ---------- bug reports and install ping (both go to REPORT_WEBHOOK, set at the top of this file) ----------
   var WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api(?:\/v\d+)?\/webhooks\/\d{5,25}\/[\w-]{20,}$/;
-  function webhookOn() { return WEBHOOK_RE.test(REPORT_WEBHOOK); }
+  function webhookOn() { return WEBHOOK_RE.test(webhookUrl()); }
   function randomId() {
     var s = '';
     for (var i = 0; i < 12; i++) s += Math.floor(Math.random() * 16).toString(16);
@@ -1158,6 +1161,7 @@
   }
   // Plain fetch on purpose: it never carries the Discord token, which the Discord HTTP client adds to its own requests.
   async function postWebhook(content, fileName, fileText) {
+    var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
     var sent = false;
@@ -1166,13 +1170,13 @@
         var fd = new FormData();
         fd.append('payload_json', JSON.stringify(payload));
         fd.append('files[0]', new Blob([fileText], { type: 'text/plain' }), fileName);
-        var r1 = await fetch(REPORT_WEBHOOK, { method: 'POST', body: fd });
+        var r1 = await fetch(url, { method: 'POST', body: fd });
         if (r1.ok) return 'file';
         if (r1.status === 429 || r1.status === 404 || r1.status === 401) throw new Error('webhook answered ' + r1.status);
       } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no file support here: send as text below */ }
     }
     if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
-    var r2 = await fetch(REPORT_WEBHOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!r2.ok) throw new Error('webhook answered ' + r2.status);
     return sent ? 'file' : 'text';
   }
@@ -1188,19 +1192,32 @@
     var how = await postWebhook(head, 'report-' + no + '.txt', head + '\n\n' + text);
     return { no: no, how: how };
   }
-  // One anonymous ping per install: a random id and the version, nothing about the account.
-  var pingTried = false;
-  var installPingAt = 0;
-  async function installPing() {
+  // ---------- install count, no server of our own ----------
+  // A free public counter (countapi.mileshilliard.com, the community drop-in for the old countapi.xyz):
+  // GET .../hit/<key> adds 1 and returns the new total, GET .../get/<key> reads it without adding.
+  // One key per plugin so every install shares the same count; nothing about the account is sent.
+  var INSTALLS_KEY = 'moon-quest-inspector/installs';
+  function installsOn() { return typeof fetch === 'function'; }
+  function countapi(verb) {
+    return fetch('https://countapi.mileshilliard.com/api/v1/' + verb + '/' + INSTALLS_KEY, { method: 'GET' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('counter answered ' + r.status)); })
+      .then(function (b) { var n = Number(b && b.value); return Number.isFinite(n) ? n : null; });
+  }
+  var countedTried = false, countReadAt = 0, countCache = null;
+  // Adds 1 the first time this install opens the plugin (never again, kept in storage so a reload does not double-count).
+  async function countInstall() {
     var c = cfgNow();
-    if (pingTried || Date.now() < installPingAt || !webhookOn() || c.installPinged || c.installPing === false || !c.intro) return;
-    pingTried = true;
-    var id = c.installId || randomId();
-    try { if (storageRef) await storageRef.set({ installId: id }); } catch (e) {}
-    try {
-      await postWebhook('New install · id ' + id.slice(0, 4).toUpperCase() + ' · v' + PLUGIN_VERSION);
-      if (storageRef) await storageRef.set({ installPinged: true });
-    } catch (e) { pingTried = false; installPingAt = Date.now() + 30 * 60000; }
+    if (countedTried || !installsOn() || c.installCounted || c.installCount === false || !c.intro) return;
+    countedTried = true;
+    try { var n = await countapi('hit'); if (storageRef) await storageRef.set({ installCounted: true }); countCache = n; countReadAt = Date.now(); }
+    catch (e) { countedTried = false; }
+  }
+  // Reads the total without adding to it, at most once every 10 minutes (the settings screen calls this, not the tick).
+  function readInstallCount() {
+    if (!installsOn() || Date.now() - countReadAt < 10 * 60000) return countCache;
+    countReadAt = Date.now();
+    countapi('get').then(function (n) { if (n != null) countCache = n; }).catch(function () {});
+    return countCache;
   }
   // ---------- Discord's own Quests screen: optionally show hidden quests ----------
   // Keep the same merged object for the same hook result, so React consumers that put the
@@ -1359,7 +1376,7 @@
             !!x.claimable && h(Design.TableRow, { label: 'Claim reward', onPress: function () { runBusy(function () { return claimList([x], setMsg); }); } }),
             canAccept && h(Design.TableRow, { label: x.status === 'locked' ? 'Try accept anyway' : 'Accept', onPress: function () { runBusy(function () { return acceptList([x], setMsg); }); } }),
             h(Design.TableRow, { label: 'Open in Discord', onPress: function () { RN.Linking.openURL('https://discord.com/quests/' + encodeURIComponent(x.id)).catch(function () { setMsg('Could not open Discord.'); }); } }),
-            h(Design.TableRow, { label: 'Copy JSON', onPress: function () { copyText(safe(x.q), setMsg); } }),
+            h(Design.TableRow, { label: 'Copy JSON', onPress: function () { copyText(redact(reportJson(x.q)), setMsg); } }),
             !!msgS[0] && h(Design.TableRow, { label: msgS[0], subLabel: 'Tap to dismiss.', onPress: function () { setMsg(''); } }))));
     }
     var health = healthItems();
@@ -1382,28 +1399,22 @@
     else next = { label: 'Nothing hidden is live right now', sub: 'You will get an alert when a new quest appears.' };
     var q = qS[0];
     var active = all.filter(function (x) { return x.status === 'enrolled' || x.claimable; }).sort(function (a, b) { return (Number.isFinite(a.expMs) ? a.expMs : Infinity) - (Number.isFinite(b.expMs) ? b.expMs : Infinity); });
-    // copy the report; if a webhook is set, also send it (asking once, then following the switch)
+    // copy the report, and send it too unless the switch in Details and tools has been turned off
     function copyReport() {
       var text = buildReport();
       copyText(text, setMsg);
       if (!webhookOn() || c.sendReports === false) return;
-      function go() {
-        setMsg('Sending the report...');
-        sendReport(text).then(function (r) {
-          setMsg('Report ' + r.no + ' sent to the developer' + (r.how === 'text' ? ' (as text)' : '') + '. Quote this number when you ask for help.');
-          toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
-        }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
-      }
-      if (c.sendReports === true) { go(); return; }
-      popup('Send this report to the developer?', 'It is copied already. You can also send it as a text file with a report number, your Discord name and id, and the quest list. Your token is never included. You can change this later in Details and tools.', [
-        { text: 'Send and remember', onPress: function () { set({ sendReports: true }); go(); } },
-        { text: 'Only copy', style: 'cancel', onPress: function () { set({ sendReports: false }); } }
-      ]);
+      setMsg('Sending the report...');
+      sendReport(text).then(function (r) {
+        setMsg('Report ' + r.no + ' sent. Quote this number when you ask for help.');
+        toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
+      }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
     }
     function howTo() {
-      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.\n\nPrivacy: after this first open the plugin sends one anonymous ping (a random id and the version) so the developer can count installs. You can turn it off in Details and tools. Reports are only sent when you copy one and agree.');
+      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.');
     }
 
+    var installCount = installsOn() ? readInstallCount() : null;
     var opened = selS[0] ? all.filter(function (z) { return z.id === selS[0]; })[0] : null;
     if (opened) return questPage(opened);
     // rows of the quest list (also used for the grouped sections)
@@ -1537,8 +1548,8 @@
           }),
           h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyReport(); } }),
           h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(redact(reportJson(d)), setMsg); } }),
-          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When you copy a report, a copy goes to the developer as a text file with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports === true, onValueChange: function (v) { set({ sendReports: !!v }); } }),
-          h(Design.TableSwitchRow, { label: 'Anonymous install ping', subLabel: webhookOn() ? 'Once, after the first open: a random id and the version, nothing about you. It lets the developer count installs.' : 'Not set up in this build.', value: c.installPing !== false, onValueChange: function (v) { set({ installPing: !!v }); } }))));
+          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When on, "Copy report" also sends a copy with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports !== false, onValueChange: function (v) { set({ sendReports: !!v }); } }),
+          installsOn() && h(Design.TableRow, { label: 'People who installed this plugin', subLabel: installCount == null ? 'loading...' : String(installCount) }))));
   }
 
   // ---------- plugin ----------
@@ -1546,7 +1557,7 @@
   if (typeof globalThis !== 'undefined' && globalThis.__QI_TEST__) {
     exports.__test = {
       parseRegions: parseRegions, inferRegion: inferRegion, access: access, rateLimited: rateLimited, guessLanguage: guessLanguage,
-      groupQuests: groupQuests, reportJson: reportJson, sendReport: sendReport, installPing: installPing, setStorage: function (cache) { storageRef = { cache: cache, set: function (p) { Object.assign(cache, p); return Promise.resolve(); } }; }, webhookOn: webhookOn, nextReportNo: nextReportNo, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
+      groupQuests: groupQuests, reportJson: reportJson, sendReport: sendReport, countInstall: countInstall, readInstallCount: readInstallCount, installsOn: installsOn, setStorage: function (cache) { storageRef = { cache: cache, set: function (p) { Object.assign(cache, p); return Promise.resolve(); } }; }, webhookOn: webhookOn, nextReportNo: nextReportNo, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
       snapshotState: function () { return { at: snapshotAt, q: selfQuests, x: selfExcluded, selfAt: selfAt }; }, cname: cname, flag: flag, describe: describe, redact: redact, bar: bar, timeLeft: timeLeft, regionLabel: regionLabel,
       state: function () { return { backoffUntil: backoffUntil, backoffLevel: backoffLevel }; },
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
@@ -1688,7 +1699,7 @@
             if (c.detectIp) detectCountry(false);
             fetchSelf(false); maybeMeta(); maybeProbe(); remind();
             if (c.autoClaim) autoClaim().catch(function (e) { ctx.plugin.reportError(e); });
-            installPing().catch(function () {});
+            countInstall().catch(function () {});
             if (c.autoAccept) autoAccept(function () { ctx.jsonStorage.set({ autoAccept: false }).catch(function () {}); }).catch(function (e) { ctx.plugin.reportError(e); });
           }
           check();

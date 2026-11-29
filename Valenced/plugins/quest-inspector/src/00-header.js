@@ -7,10 +7,13 @@
   ];
   // =========================================================================================
 
-  // ==================== EDIT HERE: where bug reports and install pings go ====================
-  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave '' to turn both off.
-  // Anyone who reads this plugin can see the URL, so use a private channel and delete the webhook if it is ever abused.
-  var REPORT_WEBHOOK = '';
+  // ==================== EDIT HERE: where bug reports go ====================
+  // A Discord webhook URL (Channel settings > Integrations > Webhooks). Leave the array empty to turn it off.
+  // Put the URL here with obfuscateWebhook.js (see README): it writes WEBHOOK_PARTS below so the URL doesn't
+  // sit in the file as plain text. This only stops a casual look at the source, not someone who runs the plugin
+  // and logs what it sends, so still use a private channel and delete the webhook if it is ever abused.
+  var WEBHOOK_PARTS = [];
+  function webhookUrl() { return WEBHOOK_PARTS.length ? WEBHOOK_PARTS.map(function (n) { return String.fromCharCode(n ^ 73); }).join('') : ''; }
   // =========================================================================================
 
   // Valenced evaluates this script *before* Discord's index module is initialized (preInit).
@@ -45,8 +48,8 @@
     remind: true,        // toast when an accepted quest is about to expire
     reminded: [],        // reminders already shown (quest id + tier)
     sendReports: null,   // null = ask on the first "Copy report", then true/false
-    installPing: true,   // one anonymous "new install" ping (random id and version only)
-    installPinged: false,
+    installCount: true,  // count this install in the public install counter (see src/86-support.js)
+    installCounted: false,
     installId: '',
     reportSeq: 0,
     intro: false,        // the first-open how-to was shown

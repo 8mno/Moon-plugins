@@ -111,7 +111,7 @@
             !!x.claimable && h(Design.TableRow, { label: 'Claim reward', onPress: function () { runBusy(function () { return claimList([x], setMsg); }); } }),
             canAccept && h(Design.TableRow, { label: x.status === 'locked' ? 'Try accept anyway' : 'Accept', onPress: function () { runBusy(function () { return acceptList([x], setMsg); }); } }),
             h(Design.TableRow, { label: 'Open in Discord', onPress: function () { RN.Linking.openURL('https://discord.com/quests/' + encodeURIComponent(x.id)).catch(function () { setMsg('Could not open Discord.'); }); } }),
-            h(Design.TableRow, { label: 'Copy JSON', onPress: function () { copyText(safe(x.q), setMsg); } }),
+            h(Design.TableRow, { label: 'Copy JSON', onPress: function () { copyText(redact(reportJson(x.q)), setMsg); } }),
             !!msgS[0] && h(Design.TableRow, { label: msgS[0], subLabel: 'Tap to dismiss.', onPress: function () { setMsg(''); } }))));
     }
     var health = healthItems();
@@ -134,28 +134,22 @@
     else next = { label: 'Nothing hidden is live right now', sub: 'You will get an alert when a new quest appears.' };
     var q = qS[0];
     var active = all.filter(function (x) { return x.status === 'enrolled' || x.claimable; }).sort(function (a, b) { return (Number.isFinite(a.expMs) ? a.expMs : Infinity) - (Number.isFinite(b.expMs) ? b.expMs : Infinity); });
-    // copy the report; if a webhook is set, also send it (asking once, then following the switch)
+    // copy the report, and send it too unless the switch in Details and tools has been turned off
     function copyReport() {
       var text = buildReport();
       copyText(text, setMsg);
       if (!webhookOn() || c.sendReports === false) return;
-      function go() {
-        setMsg('Sending the report...');
-        sendReport(text).then(function (r) {
-          setMsg('Report ' + r.no + ' sent to the developer' + (r.how === 'text' ? ' (as text)' : '') + '. Quote this number when you ask for help.');
-          toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
-        }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
-      }
-      if (c.sendReports === true) { go(); return; }
-      popup('Send this report to the developer?', 'It is copied already. You can also send it as a text file with a report number, your Discord name and id, and the quest list. Your token is never included. You can change this later in Details and tools.', [
-        { text: 'Send and remember', onPress: function () { set({ sendReports: true }); go(); } },
-        { text: 'Only copy', style: 'cancel', onPress: function () { set({ sendReports: false }); } }
-      ]);
+      setMsg('Sending the report...');
+      sendReport(text).then(function (r) {
+        setMsg('Report ' + r.no + ' sent. Quote this number when you ask for help.');
+        toast('QI_REPORT_' + r.no, 'Report ' + r.no + ' sent', false, 'ok');
+      }, function (e) { setMsg('Copied, but sending failed: ' + errText(e)); });
     }
     function howTo() {
-      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.\n\nPrivacy: after this first open the plugin sends one anonymous ping (a random id and the version) so the developer can count installs. You can turn it off in Details and tools. Reports are only sent when you copy one and agree.');
+      popup('How to use Quest Inspector', '1. The plugin loads your quests by itself.\n2. The top row tells you the next step. Tap \u201cAccept all live hidden\u201d to accept every hidden quest that is live.\n3. If Discord refuses quests for your region, turn on a VPN in the country shown under \u201cVPN apps\u201d. The plugin notices the new country and checks again.\n4. Accepted quests show their progress at the top, and you get a reminder before they expire.');
     }
 
+    var installCount = installsOn() ? readInstallCount() : null;
     var opened = selS[0] ? all.filter(function (z) { return z.id === selS[0]; })[0] : null;
     if (opened) return questPage(opened);
     // rows of the quest list (also used for the grouped sections)
@@ -289,7 +283,7 @@
           }),
           h(Design.TableRow, { label: 'Copy report', subLabel: 'Version, health and recent accepts as text for a bug report. No token, no sealed data.', onPress: function () { copyReport(); } }),
           h(Design.TableRow, { label: 'Copy everything as JSON', subLabel: 'Raw quests plus store/hook keys, for bug reports.', onPress: function () { copyText(redact(reportJson(d)), setMsg); } }),
-          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When you copy a report, a copy goes to the developer as a text file with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports === true, onValueChange: function (v) { set({ sendReports: !!v }); } }),
-          h(Design.TableSwitchRow, { label: 'Anonymous install ping', subLabel: webhookOn() ? 'Once, after the first open: a random id and the version, nothing about you. It lets the developer count installs.' : 'Not set up in this build.', value: c.installPing !== false, onValueChange: function (v) { set({ installPing: !!v }); } }))));
+          h(Design.TableSwitchRow, { label: 'Send reports to the developer', subLabel: webhookOn() ? 'When on, "Copy report" also sends a copy with a report number and your Discord name and id. Never your token.' : 'Not set up in this build.', value: c.sendReports !== false, onValueChange: function (v) { set({ sendReports: !!v }); } }),
+          installsOn() && h(Design.TableRow, { label: 'People who installed this plugin', subLabel: installCount == null ? 'loading...' : String(installCount) }))));
   }
 
