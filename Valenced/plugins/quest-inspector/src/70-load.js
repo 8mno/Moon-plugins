@@ -69,7 +69,7 @@
       var tasks = {};
       if (isObj(tc) && isObj(tc.tasks)) Object.keys(tc.tasks).forEach(function (k) { tasks[k] = { target: isObj(tc.tasks[k]) ? tc.tasks[k].target : 0 }; });
       o.config = { expiresAt: c.expiresAt, messages: { questName: m.questName, gameTitle: m.gameTitle }, taskConfigV2: { tasks: tasks },
-        rewardsConfig: { platforms: isObj(rc) ? rc.platforms : undefined, rewards: rw ? [{ orbQuantity: rw.orbQuantity, messages: { name: rm.name, nameWithArticle: rm.nameWithArticle } }] : [] },
+        rewardsConfig: { platforms: isObj(rc) ? rc.platforms : undefined, rewardsExpireAt: isObj(rc) ? rc.rewardsExpireAt : undefined, rewards: rw ? [{ orbQuantity: rw.orbQuantity, messages: { name: rm.name, nameWithArticle: rm.nameWithArticle } }] : [] },
         application: { name: isObj(c.application) ? c.application.name : undefined } };
     }
     var u = isObj(q.userStatus) ? q.userStatus : null;

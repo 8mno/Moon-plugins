@@ -1,6 +1,6 @@
   // ---------- reading quest objects (field names defensive; verify with the JSON export) ----------
   function describe(q) {
-    var out = { id: '', name: 'unknown', status: 'available', types: [], expMs: NaN, reward: '', app: '', progress: NaN, known: false };
+    var out = { id: '', name: 'unknown', status: 'available', types: [], expMs: NaN, claimMs: NaN, reward: '', app: '', progress: NaN, known: false };
     if (!isObj(q)) return out;
     var cfg = isObj(q.config) ? q.config : (own(metaMap, q.id) || {});
     var msgs = isObj(cfg.messages) ? cfg.messages : {};
@@ -10,6 +10,8 @@
     var rw = isObj(rc) && Array.isArray(rc.rewards) && isObj(rc.rewards[0]) ? rc.rewards[0] : null;
     var rm = rw && isObj(rw.messages) ? rw.messages : {};
     out.id = typeof q.id === 'string' ? q.id : '';
+    // the reward can usually still be claimed for a while after the quest itself ends (a separate, later deadline)
+    out.claimMs = Date.parse((rc && (rc.rewardsExpireAt || rc.rewards_expire_at)) || NaN);
     out.name = msgs.questName || msgs.quest_name || msgs.gameTitle || out.id || 'unknown';
     out.expMs = Date.parse(cfg.expiresAt || cfg.expires_at);
     out.types = isObj(tc) && isObj(tc.tasks) ? Object.keys(tc.tasks) : [];

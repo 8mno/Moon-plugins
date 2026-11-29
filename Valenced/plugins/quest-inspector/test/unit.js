@@ -87,11 +87,12 @@ test('cname / flag', () => {
   assert.strictEqual(t.flag('US'), '🇺🇸'); assert.strictEqual(t.flag('UK', true), '🇬🇧 United Kingdom');
   assert.strictEqual(t.flag('???'), '???');
 });
-test('describe: name, reward, progress, claimable', () => {
-  const q = { id: ID1, config: { expiresAt: new Date(Date.now() + 3600000).toISOString(), messages: { questName: 'Quest A' }, taskConfigV2: { tasks: { WATCH_VIDEO: { target: 600 } } }, rewardsConfig: { rewards: [{ orbQuantity: 700 }] }, application: { name: 'Game' } }, userStatus: { enrolledAt: 'x', progress: { WATCH_VIDEO: { value: 300 } } } };
+test('describe: name, reward, progress, claimable, and a separate claim deadline', () => {
+  const q = { id: ID1, config: { expiresAt: new Date(Date.now() + 3600000).toISOString(), messages: { questName: 'Quest A' }, taskConfigV2: { tasks: { WATCH_VIDEO: { target: 600 } } }, rewardsConfig: { rewards: [{ orbQuantity: 700 }], rewardsExpireAt: new Date(Date.now() + 30 * 86400000).toISOString() }, application: { name: 'Game' } }, userStatus: { enrolledAt: 'x', progress: { WATCH_VIDEO: { value: 300 } } } };
   const d = t.describe(q);
   assert.strictEqual(d.name, 'Quest A'); assert.strictEqual(d.reward, '700 orbs'); assert.strictEqual(d.app, 'Game');
   assert.strictEqual(d.progress, 50); assert.strictEqual(d.status, 'enrolled'); assert(d.taskText[0].includes('5/10 min'), d.taskText[0]);
+  assert(d.claimMs > Date.now() + 29 * 86400000, 'claim deadline read from rewardsExpireAt');
   q.userStatus.progress.WATCH_VIDEO.value = 600; q.userStatus.completedAt = 'y';
   const d2 = t.describe(q); assert.strictEqual(d2.progress, 100); assert.strictEqual(d2.claimable, true);
   q.userStatus.claimedAt = 'z'; assert.strictEqual(t.describe(q).status, 'claimed');

@@ -98,7 +98,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.4';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.5';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -594,7 +594,7 @@
 
   // ---------- reading quest objects (field names defensive; verify with the JSON export) ----------
   function describe(q) {
-    var out = { id: '', name: 'unknown', status: 'available', types: [], expMs: NaN, reward: '', app: '', progress: NaN, known: false };
+    var out = { id: '', name: 'unknown', status: 'available', types: [], expMs: NaN, claimMs: NaN, reward: '', app: '', progress: NaN, known: false };
     if (!isObj(q)) return out;
     var cfg = isObj(q.config) ? q.config : (own(metaMap, q.id) || {});
     var msgs = isObj(cfg.messages) ? cfg.messages : {};
@@ -604,6 +604,8 @@
     var rw = isObj(rc) && Array.isArray(rc.rewards) && isObj(rc.rewards[0]) ? rc.rewards[0] : null;
     var rm = rw && isObj(rw.messages) ? rw.messages : {};
     out.id = typeof q.id === 'string' ? q.id : '';
+    // the reward can usually still be claimed for a while after the quest itself ends (a separate, later deadline)
+    out.claimMs = Date.parse((rc && (rc.rewardsExpireAt || rc.rewards_expire_at)) || NaN);
     out.name = msgs.questName || msgs.quest_name || msgs.gameTitle || out.id || 'unknown';
     out.expMs = Date.parse(cfg.expiresAt || cfg.expires_at);
     out.types = isObj(tc) && isObj(tc.tasks) ? Object.keys(tc.tasks) : [];
@@ -722,7 +724,7 @@
       var tasks = {};
       if (isObj(tc) && isObj(tc.tasks)) Object.keys(tc.tasks).forEach(function (k) { tasks[k] = { target: isObj(tc.tasks[k]) ? tc.tasks[k].target : 0 }; });
       o.config = { expiresAt: c.expiresAt, messages: { questName: m.questName, gameTitle: m.gameTitle }, taskConfigV2: { tasks: tasks },
-        rewardsConfig: { platforms: isObj(rc) ? rc.platforms : undefined, rewards: rw ? [{ orbQuantity: rw.orbQuantity, messages: { name: rm.name, nameWithArticle: rm.nameWithArticle } }] : [] },
+        rewardsConfig: { platforms: isObj(rc) ? rc.platforms : undefined, rewardsExpireAt: isObj(rc) ? rc.rewardsExpireAt : undefined, rewards: rw ? [{ orbQuantity: rw.orbQuantity, messages: { name: rm.name, nameWithArticle: rm.nameWithArticle } }] : [] },
         application: { name: isObj(c.application) ? c.application.name : undefined } };
     }
     var u = isObj(q.userStatus) ? q.userStatus : null;
@@ -1366,6 +1368,7 @@
             !!x.app && h(Design.TableRow, { label: 'Game: ' + x.app }),
             !!x.reward && h(Design.TableRow, { label: 'Reward: ' + x.reward }),
             !!timeLeft(x.expMs) && h(Design.TableRow, { label: 'Time: ' + timeLeft(x.expMs), subLabel: Number.isFinite(x.expMs) ? 'Ends ' + new Date(x.expMs).toLocaleString() : undefined }),
+            (x.status === 'completed' || x.claimable) && Number.isFinite(x.claimMs) && h(Design.TableRow, { label: 'Claim by: ' + timeLeft(x.claimMs), subLabel: 'The reward itself can still be claimed after the quest ends, until ' + new Date(x.claimMs).toLocaleString() + '.' }),
             !!types && h(Design.TableRow, { label: 'Type: ' + types }),
             !!regionLabel(x.id, true) && h(Design.TableRow, { label: regionLabel(x.id, true), subLabel: ({ yes: 'Your country is allowed.', no: 'Your country is not allowed.', maybe: 'May work from your country.', unknown: 'Not known if your country is allowed.' })[access(x.id)] }),
             x.hidden && h(Design.TableRow, { label: 'Hidden: ' + hiddenReason(x) }),
@@ -1420,7 +1423,10 @@
     // rows of the quest list (also used for the grouped sections)
     function questRow(x) {
       var types = x.types.map(function (t) { return TYPE_LABELS[t] || t.toLowerCase(); }).join(', ');
-      var left = x.status === 'expired' || x.status === 'gone' || x.status === 'old' ? '' : timeLeft(x.expMs);
+      var claiming2 = x.status === 'completed' || x.claimable;
+      // once it's claimable the accept deadline no longer matters; the claim deadline (often ~30 days later) does
+      var left = claiming2 ? (Number.isFinite(x.claimMs) ? 'claim by ' + timeLeft(x.claimMs) : '')
+        : x.status === 'expired' || x.status === 'gone' || x.status === 'old' ? '' : timeLeft(x.expMs);
       return h(Design.TableRow, {
         key: x.id, label: statusIcon(x) + ' ' + (x.known ? x.name : 'Quest ' + String(x.id).slice(-8)),
         subLabel: [statusWord(x), x.reward, left, regionLabel(x.id), x.app, types, x.hidden && x.status !== 'locked' ? 'hidden' : '', Number.isFinite(x.progress) && x.status === 'enrolled' ? x.progress + '% done' : ''].filter(Boolean).join(' \u00b7 '),

@@ -101,6 +101,7 @@
             !!x.app && h(Design.TableRow, { label: 'Game: ' + x.app }),
             !!x.reward && h(Design.TableRow, { label: 'Reward: ' + x.reward }),
             !!timeLeft(x.expMs) && h(Design.TableRow, { label: 'Time: ' + timeLeft(x.expMs), subLabel: Number.isFinite(x.expMs) ? 'Ends ' + new Date(x.expMs).toLocaleString() : undefined }),
+            (x.status === 'completed' || x.claimable) && Number.isFinite(x.claimMs) && h(Design.TableRow, { label: 'Claim by: ' + timeLeft(x.claimMs), subLabel: 'The reward itself can still be claimed after the quest ends, until ' + new Date(x.claimMs).toLocaleString() + '.' }),
             !!types && h(Design.TableRow, { label: 'Type: ' + types }),
             !!regionLabel(x.id, true) && h(Design.TableRow, { label: regionLabel(x.id, true), subLabel: ({ yes: 'Your country is allowed.', no: 'Your country is not allowed.', maybe: 'May work from your country.', unknown: 'Not known if your country is allowed.' })[access(x.id)] }),
             x.hidden && h(Design.TableRow, { label: 'Hidden: ' + hiddenReason(x) }),
@@ -155,7 +156,10 @@
     // rows of the quest list (also used for the grouped sections)
     function questRow(x) {
       var types = x.types.map(function (t) { return TYPE_LABELS[t] || t.toLowerCase(); }).join(', ');
-      var left = x.status === 'expired' || x.status === 'gone' || x.status === 'old' ? '' : timeLeft(x.expMs);
+      var claiming2 = x.status === 'completed' || x.claimable;
+      // once it's claimable the accept deadline no longer matters; the claim deadline (often ~30 days later) does
+      var left = claiming2 ? (Number.isFinite(x.claimMs) ? 'claim by ' + timeLeft(x.claimMs) : '')
+        : x.status === 'expired' || x.status === 'gone' || x.status === 'old' ? '' : timeLeft(x.expMs);
       return h(Design.TableRow, {
         key: x.id, label: statusIcon(x) + ' ' + (x.known ? x.name : 'Quest ' + String(x.id).slice(-8)),
         subLabel: [statusWord(x), x.reward, left, regionLabel(x.id), x.app, types, x.hidden && x.status !== 'locked' ? 'hidden' : '', Number.isFinite(x.progress) && x.status === 'enrolled' ? x.progress + '% done' : ''].filter(Boolean).join(' \u00b7 '),
