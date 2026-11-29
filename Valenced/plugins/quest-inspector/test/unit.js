@@ -154,7 +154,7 @@ test('game name falls back to the game title when the application is "Discord"',
 // Run strictly in sequence (each stage awaited before the next swaps globalThis.fetch) so the two mocks never cross.
 (async () => {
   const obf = require('child_process').execFileSync('node', [path.join(__dirname, '..', 'obfuscateWebhook.js'), 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-0123'], { encoding: 'utf8' }).trim();
-  const hookSrc = src.replace(/  var WEBHOOK_PARTS = \[\];/, obf).replace('})({});', '})(globalThis.__EXP2 = {});');
+  const hookSrc = src.replace(/  var WEBHOOK_PARTS = \[[^\]]*\];/, obf).replace('})({});', '})(globalThis.__EXP2 = {});');
   new Function('valenced', 'plugin', hookSrc)(deep(), (o) => o);
   const t2 = globalThis.__EXP2.__test;
   const calls = [];
@@ -163,7 +163,10 @@ test('game name falls back to the game title when the application is "Discord"',
 
   globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200 }; };
   try {
-    assert.strictEqual(t2.webhookOn(), true); assert.strictEqual(t.webhookOn(), false);
+    assert.strictEqual(t2.webhookOn(), true);
+    const offSrc = src.replace(/  var WEBHOOK_PARTS = \[[^\]]*\];/, '  var WEBHOOK_PARTS = [];').replace('})({});', '})(globalThis.__EXP4 = {});');
+    new Function('valenced', 'plugin', offSrc)(deep(), (o) => o);
+    assert.strictEqual(globalThis.__EXP4.__test.webhookOn(), false);
     t2.setStorage({ intro: true });
     const r = await t2.sendReport('hello report ' + 'x'.repeat(50));
     assert(/^[0-9A-F]{4}-0001$/.test(r.no), r.no); assert.strictEqual(r.how, 'file');
