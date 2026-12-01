@@ -69,7 +69,7 @@
       }
       if (i < batch.length - 1) await sleep(PROBE_GAP + Math.floor(Math.random() * 1500));
     }
-    if (n.ok) setMeta(Object.assign({}, metaMap, found), metaAt || Date.now());
+    if (n.ok) setMeta(Object.assign({}, metaMap, found), Date.now());
     Object.assign(goneMap, gone);
     Object.assign(lockedMap, locked);
     probeNextAt = Date.now() + (todo.length > batch.length ? 15 * 60000 : META_RETRY_OK);

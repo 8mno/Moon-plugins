@@ -49,7 +49,7 @@
       : (us.enrolledAt || us.enrolled_at) ? 'enrolled' : 'available';
     out.claimable = out.status === 'completed' || (out.status === 'enrolled' && out.progress >= 100);
     out.known = isObj(cfg.messages);
-    out.platforms = isObj(cfg.rewardsConfig) && Number.isInteger(cfg.rewardsConfig.platforms) ? cfg.rewardsConfig.platforms : null;
+    out.platforms = isObj(rc) && Number.isInteger(rc.platforms) ? rc.platforms : null;
     // a stub with no details has no expiry, so guess from the age of its id: quests last weeks, not months
     if (!out.known && out.status === 'available') out.status = out.id && idAgeDays(out.id) <= 30 ? 'unverified' : 'old';
     if (out.status === 'available' || out.status === 'unverified' || out.status === 'old') {

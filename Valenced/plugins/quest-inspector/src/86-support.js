@@ -18,7 +18,6 @@
     var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
-    var sent = false;
     if (fileName && typeof FormData === 'function' && typeof Blob === 'function') {
       try {
         var fd = new FormData();
@@ -32,7 +31,7 @@
     if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
     var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!r2.ok) throw new Error('webhook answered ' + r2.status);
-    return sent ? 'file' : 'text';
+    return 'text';
   }
   function nextReportNo() {
     var c = cfgNow(), id = c.installId || randomId(), n = (Number(c.reportSeq) || 0) + 1;

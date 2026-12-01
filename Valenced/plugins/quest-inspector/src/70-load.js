@@ -171,9 +171,11 @@
         e.flags[flag] = true;
       });
     }
+    // Our own copy goes first (first-write-wins below), since it's the one applyStatusUpdate() keeps patched
+    // from Discord's push events; Discord's native store/hook objects only fill in ids we don't have ourselves.
+    add(d.selfQuests, 'shown'); add(d.selfExcluded, 'excluded');
     add(d.store, 'store'); add(d.hookQuests, 'shown'); add(d.hookExcluded, 'excluded');
     add(d.storeClaimed, 'claimed'); add(d.hookClaimed, 'claimed');
-    add(d.selfQuests, 'shown'); add(d.selfExcluded, 'excluded');
     var infos = Array.from(map.values()).map(function (e) {
       var info = describe(e.q);
       info.q = e.q;

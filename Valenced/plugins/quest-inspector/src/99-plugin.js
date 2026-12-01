@@ -12,7 +12,8 @@
       setLearned: function (m) { learnedMap = m; }, applyStatusUpdate: applyStatusUpdate,
       setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
       pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
-      setBlocked: function (t) { questBlockedUntil = t; }
+      setBlocked: function (t) { questBlockedUntil = t; }, unify: unify, applyView: applyView, healthItems: healthItems,
+      claimOne: claimOne, enrollOne: enrollOne
     };
   }
   exports.default = plugin({

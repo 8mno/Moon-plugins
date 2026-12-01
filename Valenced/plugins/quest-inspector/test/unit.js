@@ -239,3 +239,53 @@ test('the completion-update blocked-until timestamp can be read back', () => {
   t.setBlocked(Date.now() + 60000); assert(t.pushState().blockedUntil > Date.now());
   t.setBlocked(0);
 });
+
+test('unify prefers our own copy over Discord\'s native store/hook objects for the same id', () => {
+  // the native store carries an id-stale status; our own (push-patched) copy says it is already claimed
+  const stale = { id: ID1, config: { messages: { questName: 'Stale' } }, userStatus: { enrolledAt: 'a' } };
+  const fresh = { id: ID1, config: { messages: { questName: 'Fresh' } }, userStatus: { enrolledAt: 'a', completedAt: 'b', claimedAt: 'c' } };
+  const out = t.unify({ store: [stale], hookQuests: [], hookExcluded: [], storeClaimed: [], hookClaimed: [], selfQuests: [fresh], selfExcluded: [] });
+  assert.strictEqual(out.length, 1); assert.strictEqual(out[0].status, 'claimed'); assert.strictEqual(out[0].name, 'Fresh');
+});
+test('unify still uses the native store for an id we have no copy of ourselves', () => {
+  const onlyNative = { id: ID2, config: { messages: { questName: 'Native only' } } };
+  const out = t.unify({ store: [onlyNative], hookQuests: [], hookExcluded: [], storeClaimed: [], hookClaimed: [], selfQuests: [], selfExcluded: [] });
+  assert.strictEqual(out.length, 1); assert.strictEqual(out[0].name, 'Native only');
+});
+test('unify marks a quest hidden only when excluded and not also shown', () => {
+  const q = (id) => ({ id, config: { messages: { questName: id } } });
+  const out = t.unify({ store: [], hookQuests: [q(ID1)], hookExcluded: [q(ID1), q(ID2)], storeClaimed: [], hookClaimed: [], selfQuests: [], selfExcluded: [] });
+  const byId = Object.fromEntries(out.map((x) => [x.id, x]));
+  assert.strictEqual(byId[ID1].hidden, false); assert.strictEqual(byId[ID2].hidden, true);
+});
+
+test('applyView filters by status/region/search and sorts soonest-first', () => {
+  const mk = (id, o) => Object.assign({ id, name: id, app: '', reward: '', types: [], status: 'available', claimable: false, hidden: false, expMs: NaN }, o);
+  const list = [mk('1', { status: 'enrolled', expMs: Date.now() + 2000 }), mk('2', { status: 'available', expMs: Date.now() + 1000 }), mk('3', { status: 'expired' })];
+  const base = { filter: 'all', region: 'all', sortSoonest: true };
+  assert.deepStrictEqual(t.applyView(list, base, '').map((x) => x.id), ['2', '1', '3']);
+  assert.deepStrictEqual(t.applyView(list, Object.assign({}, base, { filter: 'enrolled' }), '').map((x) => x.id), ['1']);
+  assert.deepStrictEqual(t.applyView(list, Object.assign({}, base, { filter: 'finished' }), '').map((x) => x.id), ['3']);
+  assert.deepStrictEqual(t.applyView([mk('1', { name: 'Foo Quest' }), mk('2', { name: 'Bar' })], base, 'foo').map((x) => x.id), ['1']);
+});
+
+test('healthItems never throws and returns one row per moving part', () => {
+  const items = t.healthItems();
+  assert(Array.isArray(items) && items.length >= 8);
+  items.forEach((i) => { assert(typeof i.name === 'string' && i.name); assert([true, false, null].includes(i.ok)); });
+});
+
+test('claiming/accepting the same quest id twice at once is rejected the second time, before any request', async () => {
+  const x = { id: ID1 };
+  const p1 = t.claimOne(x).catch((e) => e);
+  let threw = null;
+  try { await t.claimOne(x); } catch (e) { threw = e; }
+  assert(threw && /Already claiming/.test(threw.message));
+  await p1.catch(() => {});
+  const x2 = { id: ID2 };
+  const p2 = t.enrollOne(x2).catch((e) => e);
+  let threw2 = null;
+  try { await t.enrollOne(x2); } catch (e) { threw2 = e; }
+  assert(threw2 && /Already accepting/.test(threw2.message));
+  await p2.catch(() => {});
+});

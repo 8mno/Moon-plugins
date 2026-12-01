@@ -31,7 +31,14 @@
     } catch (e) { /* send without them */ }
     return out;
   }
+  // Shared with the auto-accept tick, so a quest already being accepted in the background is never accepted twice at once.
+  var enrollFlight = {};
   async function enrollOne(x) {
+    if (own(enrollFlight, x.id)) throw new Error('Already accepting this quest.');
+    enrollFlight[x.id] = true;
+    try { return await enrollOneReal(x); } finally { delete enrollFlight[x.id]; }
+  }
+  async function enrollOneReal(x) {
     var http = httpModule();
     if (!http) throw new Error('Discord\u2019s HTTP client was not found. Try again in a moment.');
     var res;

@@ -15,6 +15,7 @@
     add(ic.length === 5 ? true : (ic.length ? null : false), 'Toast icons', ic.length + ' of 5 found');
     add(rowRegistered, 'Settings row', rowRegistered ? 'registered in the Valenced list' : 'not registered (open the plugin from Plugins instead)');
     add(lastClaimPlatform === null ? null : true, 'Claim platform', lastClaimPlatform === null ? 'no claim made yet' : 'worked with platform ' + lastClaimPlatform);
+    add(pushHooked ? true : null, 'Push updates', pushHooked ? pushSeen + ' received' + (pushAt ? ', last ' + Math.max(0, Math.round((now - pushAt) / 60000)) + ' min ago' : ' yet') : 'not hooked; the list only updates by polling');
     var paused = now < backoffUntil;
     add(!paused, 'Requests to Discord', sentLastHour() + ' in the last hour (background limit ' + BG_BUDGET + ')' + (paused ? ', paused by Discord for ' + Math.ceil((backoffUntil - now) / 60000) + ' min' : ''));
     return items;

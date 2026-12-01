@@ -6,17 +6,6 @@
     if (isObj(c)) return Object.values(c);
     return [];
   }
-  function safe(o) {
-    var seen = new WeakSet();
-    try {
-      return JSON.stringify(o, function (k, v) {
-        if (typeof v === 'function') return undefined;
-        if (v instanceof Map) return Array.from(v.values());
-        if (isObj(v)) { if (seen.has(v)) return '[circular]'; seen.add(v); }
-        return v;
-      }, 2);
-    } catch (e) { return 'unserializable: ' + (e && e.message); }
-  }
   // The share sheet silently fails for big payloads on some builds, so copy to the clipboard first.
   function copyText(text, setMsg) {
     try {

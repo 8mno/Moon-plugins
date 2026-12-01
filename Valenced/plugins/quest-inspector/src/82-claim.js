@@ -2,7 +2,15 @@
   // POST /quests/{id}/claim-reward { location, platform, metadata_sealed?, traffic_metadata_sealed? }.
   // Success is only counted when the reply carries claimed_at and no errors.
   var claimTried = {};   // quest id -> { n: attempts, at: last attempt }
+  // Shared between the background tick (autoClaim) and a manual tap (claimList), so the same quest is never
+  // claimed twice at once just because both happened to run in the same moment.
+  var claimFlight = {};
   async function claimOne(x) {
+    if (own(claimFlight, x.id)) throw new Error('Already claiming this quest.');
+    claimFlight[x.id] = true;
+    try { return await claimOneReal(x); } finally { delete claimFlight[x.id]; }
+  }
+  async function claimOneReal(x) {
     var http = httpModule();
     if (!http) throw new Error('Discord\u2019s HTTP client was not found. Try again in a moment.');
     var sealed = sealedFor(x.id), plats = [];
@@ -69,7 +77,7 @@
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
       try { await claimOne(list[i]); ok++; okNames.push(list[i].name); delete claimTried[list[i].id]; claimedAt[list[i].id] = Date.now(); }
-      catch (e) { fail.push(list[i].name + ' [' + errText(e) + ']'); if (isObj(e) && e.status === 429) break; }
+      catch (e) { if (!/Already claiming/.test(String(e && e.message))) fail.push(list[i].name + ' [' + errText(e) + ']'); if (isObj(e) && e.status === 429) break; }
       if (i < list.length - 1) await sleep(2000);
     }
     await reloadQuests();
@@ -130,6 +138,7 @@
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
       try { await enrollOne(list[i]); ok++; okNames.push(list[i].name); }
       catch (e) {
+        if (/Already accepting/.test(String(e && e.message))) continue;
         if (refusalKind(e) === 'locked') lockedCount++;
         fail.push(list[i].name + ' [' + errText(e) + ']');
         if (isObj(e) && e.status === 429) { fail.push('Rate limited, stopped.'); break; }

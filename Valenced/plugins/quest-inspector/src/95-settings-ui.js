@@ -54,8 +54,10 @@
       return function () { clearInterval(i); };
     }, []);
 
-    var d = collect();
-    var all = unify(d);
+    // Never let a bad quest shape (an odd region entry, an unexpected store object) take down the whole screen,
+    // the way healthItems() and useTrailing() already guard the same two calls elsewhere in this plugin.
+    var crashed = null, d = { storeFound: false, fromSnapshot: false }, all = [];
+    try { d = collect(); all = unify(d); } catch (e) { crashed = errText(e); }
     var view = applyView(all, c, qS[0]);
     var live = all.filter(function (x) { return LIVE_STATUSES.indexOf(x.status) >= 0; });
     var claimable = all.filter(function (x) { return x.claimable; });
@@ -166,10 +168,13 @@
         onPress: function () { openQuest(x); }
       });
     }
-    var sections = groupQuests(view, c.group);
+    var sections = c.group === 'none' ? [] : groupQuests(view, c.group);
 
     return h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { paddingBottom: 24 } },
       h(V.components.Page, null,
+        !!crashed && h(Design.TableRowGroup, { title: 'The quest list could not be built' },
+          h(Design.TableRow, { label: 'Showing nothing for now', subLabel: crashed.slice(0, 200) }),
+          h(Design.TableRow, { label: 'Copy report', subLabel: 'Includes this error. Please send it.', onPress: function () { copyReport(); } })),
         h(Design.TableRowGroup, { title: 'Next step' },
           h(Design.TableRow, { label: next.label, subLabel: next.sub, onPress: next.press }),
           h(Design.TableRow, { label: 'How to use', subLabel: 'A 30-second guide.', onPress: howTo }),

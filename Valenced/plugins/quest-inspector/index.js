@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.6';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.7';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -113,17 +113,6 @@
     if (Array.isArray(c)) return c;
     if (isObj(c)) return Object.values(c);
     return [];
-  }
-  function safe(o) {
-    var seen = new WeakSet();
-    try {
-      return JSON.stringify(o, function (k, v) {
-        if (typeof v === 'function') return undefined;
-        if (v instanceof Map) return Array.from(v.values());
-        if (isObj(v)) { if (seen.has(v)) return '[circular]'; seen.add(v); }
-        return v;
-      }, 2);
-    } catch (e) { return 'unserializable: ' + (e && e.message); }
   }
   // The share sheet silently fails for big payloads on some builds, so copy to the clipboard first.
   function copyText(text, setMsg) {
@@ -382,7 +371,7 @@
       }
       if (i < batch.length - 1) await sleep(PROBE_GAP + Math.floor(Math.random() * 1500));
     }
-    if (n.ok) setMeta(Object.assign({}, metaMap, found), metaAt || Date.now());
+    if (n.ok) setMeta(Object.assign({}, metaMap, found), Date.now());
     Object.assign(goneMap, gone);
     Object.assign(lockedMap, locked);
     probeNextAt = Date.now() + (todo.length > batch.length ? 15 * 60000 : META_RETRY_OK);
@@ -644,7 +633,7 @@
       : (us.enrolledAt || us.enrolled_at) ? 'enrolled' : 'available';
     out.claimable = out.status === 'completed' || (out.status === 'enrolled' && out.progress >= 100);
     out.known = isObj(cfg.messages);
-    out.platforms = isObj(cfg.rewardsConfig) && Number.isInteger(cfg.rewardsConfig.platforms) ? cfg.rewardsConfig.platforms : null;
+    out.platforms = isObj(rc) && Number.isInteger(rc.platforms) ? rc.platforms : null;
     // a stub with no details has no expiry, so guess from the age of its id: quests last weeks, not months
     if (!out.known && out.status === 'available') out.status = out.id && idAgeDays(out.id) <= 30 ? 'unverified' : 'old';
     if (out.status === 'available' || out.status === 'unverified' || out.status === 'old') {
@@ -827,9 +816,11 @@
         e.flags[flag] = true;
       });
     }
+    // Our own copy goes first (first-write-wins below), since it's the one applyStatusUpdate() keeps patched
+    // from Discord's push events; Discord's native store/hook objects only fill in ids we don't have ourselves.
+    add(d.selfQuests, 'shown'); add(d.selfExcluded, 'excluded');
     add(d.store, 'store'); add(d.hookQuests, 'shown'); add(d.hookExcluded, 'excluded');
     add(d.storeClaimed, 'claimed'); add(d.hookClaimed, 'claimed');
-    add(d.selfQuests, 'shown'); add(d.selfExcluded, 'excluded');
     var infos = Array.from(map.values()).map(function (e) {
       var info = describe(e.q);
       info.q = e.q;
@@ -941,7 +932,14 @@
     } catch (e) { /* send without them */ }
     return out;
   }
+  // Shared with the auto-accept tick, so a quest already being accepted in the background is never accepted twice at once.
+  var enrollFlight = {};
   async function enrollOne(x) {
+    if (own(enrollFlight, x.id)) throw new Error('Already accepting this quest.');
+    enrollFlight[x.id] = true;
+    try { return await enrollOneReal(x); } finally { delete enrollFlight[x.id]; }
+  }
+  async function enrollOneReal(x) {
     var http = httpModule();
     if (!http) throw new Error('Discord\u2019s HTTP client was not found. Try again in a moment.');
     var res;
@@ -964,7 +962,15 @@
   // POST /quests/{id}/claim-reward { location, platform, metadata_sealed?, traffic_metadata_sealed? }.
   // Success is only counted when the reply carries claimed_at and no errors.
   var claimTried = {};   // quest id -> { n: attempts, at: last attempt }
+  // Shared between the background tick (autoClaim) and a manual tap (claimList), so the same quest is never
+  // claimed twice at once just because both happened to run in the same moment.
+  var claimFlight = {};
   async function claimOne(x) {
+    if (own(claimFlight, x.id)) throw new Error('Already claiming this quest.');
+    claimFlight[x.id] = true;
+    try { return await claimOneReal(x); } finally { delete claimFlight[x.id]; }
+  }
+  async function claimOneReal(x) {
     var http = httpModule();
     if (!http) throw new Error('Discord\u2019s HTTP client was not found. Try again in a moment.');
     var sealed = sealedFor(x.id), plats = [];
@@ -1031,7 +1037,7 @@
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
       try { await claimOne(list[i]); ok++; okNames.push(list[i].name); delete claimTried[list[i].id]; claimedAt[list[i].id] = Date.now(); }
-      catch (e) { fail.push(list[i].name + ' [' + errText(e) + ']'); if (isObj(e) && e.status === 429) break; }
+      catch (e) { if (!/Already claiming/.test(String(e && e.message))) fail.push(list[i].name + ' [' + errText(e) + ']'); if (isObj(e) && e.status === 429) break; }
       if (i < list.length - 1) await sleep(2000);
     }
     await reloadQuests();
@@ -1092,6 +1098,7 @@
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
       try { await enrollOne(list[i]); ok++; okNames.push(list[i].name); }
       catch (e) {
+        if (/Already accepting/.test(String(e && e.message))) continue;
         if (refusalKind(e) === 'locked') lockedCount++;
         fail.push(list[i].name + ' [' + errText(e) + ']');
         if (isObj(e) && e.status === 429) { fail.push('Rate limited, stopped.'); break; }
@@ -1132,6 +1139,7 @@
     add(ic.length === 5 ? true : (ic.length ? null : false), 'Toast icons', ic.length + ' of 5 found');
     add(rowRegistered, 'Settings row', rowRegistered ? 'registered in the Valenced list' : 'not registered (open the plugin from Plugins instead)');
     add(lastClaimPlatform === null ? null : true, 'Claim platform', lastClaimPlatform === null ? 'no claim made yet' : 'worked with platform ' + lastClaimPlatform);
+    add(pushHooked ? true : null, 'Push updates', pushHooked ? pushSeen + ' received' + (pushAt ? ', last ' + Math.max(0, Math.round((now - pushAt) / 60000)) + ' min ago' : ' yet') : 'not hooked; the list only updates by polling');
     var paused = now < backoffUntil;
     add(!paused, 'Requests to Discord', sentLastHour() + ' in the last hour (background limit ' + BG_BUDGET + ')' + (paused ? ', paused by Discord for ' + Math.ceil((backoffUntil - now) / 60000) + ' min' : ''));
     return items;
@@ -1191,7 +1199,6 @@
     var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
-    var sent = false;
     if (fileName && typeof FormData === 'function' && typeof Blob === 'function') {
       try {
         var fd = new FormData();
@@ -1205,7 +1212,7 @@
     if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
     var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!r2.ok) throw new Error('webhook answered ' + r2.status);
-    return sent ? 'file' : 'text';
+    return 'text';
   }
   function nextReportNo() {
     var c = cfgNow(), id = c.installId || randomId(), n = (Number(c.reportSeq) || 0) + 1;
@@ -1346,8 +1353,10 @@
       return function () { clearInterval(i); };
     }, []);
 
-    var d = collect();
-    var all = unify(d);
+    // Never let a bad quest shape (an odd region entry, an unexpected store object) take down the whole screen,
+    // the way healthItems() and useTrailing() already guard the same two calls elsewhere in this plugin.
+    var crashed = null, d = { storeFound: false, fromSnapshot: false }, all = [];
+    try { d = collect(); all = unify(d); } catch (e) { crashed = errText(e); }
     var view = applyView(all, c, qS[0]);
     var live = all.filter(function (x) { return LIVE_STATUSES.indexOf(x.status) >= 0; });
     var claimable = all.filter(function (x) { return x.claimable; });
@@ -1458,10 +1467,13 @@
         onPress: function () { openQuest(x); }
       });
     }
-    var sections = groupQuests(view, c.group);
+    var sections = c.group === 'none' ? [] : groupQuests(view, c.group);
 
     return h(RN.ScrollView, { style: { flex: 1 }, contentContainerStyle: { paddingBottom: 24 } },
       h(V.components.Page, null,
+        !!crashed && h(Design.TableRowGroup, { title: 'The quest list could not be built' },
+          h(Design.TableRow, { label: 'Showing nothing for now', subLabel: crashed.slice(0, 200) }),
+          h(Design.TableRow, { label: 'Copy report', subLabel: 'Includes this error. Please send it.', onPress: function () { copyReport(); } })),
         h(Design.TableRowGroup, { title: 'Next step' },
           h(Design.TableRow, { label: next.label, subLabel: next.sub, onPress: next.press }),
           h(Design.TableRow, { label: 'How to use', subLabel: 'A 30-second guide.', onPress: howTo }),
@@ -1597,7 +1609,8 @@
       setLearned: function (m) { learnedMap = m; }, applyStatusUpdate: applyStatusUpdate,
       setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
       pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
-      setBlocked: function (t) { questBlockedUntil = t; }
+      setBlocked: function (t) { questBlockedUntil = t; }, unify: unify, applyView: applyView, healthItems: healthItems,
+      claimOne: claimOne, enrollOne: enrollOne
     };
   }
   exports.default = plugin({
