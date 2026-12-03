@@ -24,7 +24,7 @@
         viaPlugin++;
         var res;
         tally();
-        try { res = await http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/claim-reward', body: body, retries: 0 }); }
+        try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/claim-reward', body: body, retries: 0 }), 20000, 'Claim request'); }
         finally { viaPlugin--; }
         var rb = isObj(res) && isObj(res.body) ? res.body : res;
         var errs = isObj(rb) && Array.isArray(rb.errors) ? rb.errors : [];

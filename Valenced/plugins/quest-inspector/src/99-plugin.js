@@ -5,6 +5,7 @@
       parseRegions: parseRegions, inferRegion: inferRegion, access: access, rateLimited: rateLimited, guessLanguage: guessLanguage,
       groupQuests: groupQuests, reportJson: reportJson, sendReport: sendReport, countInstall: countInstall, readInstallCount: readInstallCount, installsOn: installsOn, setStorage: function (cache) { storageRef = { cache: cache, set: function (p) { Object.assign(cache, p); return Promise.resolve(); } }; }, webhookOn: webhookOn, nextReportNo: nextReportNo, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
       snapshotState: function () { return { at: snapshotAt, q: selfQuests, x: selfExcluded, selfAt: selfAt }; }, cname: cname, flag: flag, describe: describe, redact: redact, bar: bar, timeLeft: timeLeft, regionLabel: regionLabel,
+      withTimeout: withTimeout,
       state: function () { return { backoffUntil: backoffUntil, backoffLevel: backoffLevel }; },
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
       setRegions: function (m) { regionMap = m; replacedBy = {}; },
@@ -21,7 +22,13 @@
     start: function (ctx) {
       var cleanup = ctx.cleanup;
       storageRef = ctx.jsonStorage;
-      if (ctx.plugin.startedLate) { ctx.plugin.requireReload(); return; }
+      // Enabling the plugin without restarting the app counts as a late start. We used to stop here and make
+      // Valenced ask for a reload before anything ran, which meant auto-claim/auto-accept (and everything else)
+      // stayed off until the user did that manually. Nothing below depends on init-time module state - the
+      // Discord API access is all resolved lazily, the HTTP/gateway patches apply whenever they're installed - so
+      // a late start can safely run the background loop right away. Still tell Valenced a reload would be welcome,
+      // in case it wants to show its own notice about it, but don't block on it.
+      if (ctx.plugin.startedLate) { try { ctx.plugin.requireReload(); } catch (e) {} }
 
       // Discord's Quests screen can be left showing an old (empty) answer after the connection changes.
       // When it shows no quests but our own fresh copy has some, ask Discord to reload its list (at most every 30 s).

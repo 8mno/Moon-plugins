@@ -18,6 +18,19 @@
     catch (e2) { setMsg('Could not copy or share.'); }
   }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // Races a promise against a timeout so a request that never settles (seen occasionally on flaky connections)
+  // can't wedge a module-level "in flight" flag forever and leave a background feature stuck off until a reload.
+  // The underlying request is left to finish or fail on its own; this only stops *waiting* on it.
+  function withTimeout(p, ms, label) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; reject(new Error((label || 'Request') + ' timed out.')); } }, ms);
+      Promise.resolve(p).then(
+        function (v) { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+        function (e) { if (!done) { done = true; clearTimeout(t); reject(e); } }
+      );
+    });
+  }
   // Toast icons are Discord's own icon components, looked up by name (the same way Valenced's own toasts do it).
   // A name that does not exist just gives no icon.
   var iconCache = {};

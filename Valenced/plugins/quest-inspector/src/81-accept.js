@@ -50,7 +50,7 @@
     if (sealed.trafficMetadataSealed) body0.traffic_metadata_sealed = sealed.trafficMetadataSealed;
     viaPlugin++;
     tally();
-    try { res = await http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }); }
+    try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }), 20000, 'Accept request'); }
     finally { viaPlugin--; }
     if (isObj(res) && (res.ok === false || (typeof res.status === 'number' && res.status >= 400))) throw res;
     var body = isObj(res) && isObj(res.body) ? res.body : res;

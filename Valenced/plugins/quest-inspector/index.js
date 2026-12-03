@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.7';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.8';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -126,6 +126,19 @@
     catch (e2) { setMsg('Could not copy or share.'); }
   }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // Races a promise against a timeout so a request that never settles (seen occasionally on flaky connections)
+  // can't wedge a module-level "in flight" flag forever and leave a background feature stuck off until a reload.
+  // The underlying request is left to finish or fail on its own; this only stops *waiting* on it.
+  function withTimeout(p, ms, label) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; reject(new Error((label || 'Request') + ' timed out.')); } }, ms);
+      Promise.resolve(p).then(
+        function (v) { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+        function (e) { if (!done) { done = true; clearTimeout(t); reject(e); } }
+      );
+    });
+  }
   // Toast icons are Discord's own icon components, looked up by name (the same way Valenced's own toasts do it).
   // A name that does not exist just gives no icon.
   var iconCache = {};
@@ -711,7 +724,7 @@
     if (!http || typeof http.get !== 'function') { selfStatus = 'Discord HTTP client not ready yet'; return false; }
     try {
       tally();
-      var res = await http.get({ url: '/quests/@me', retries: 0 });
+      var res = await withTimeout(http.get({ url: '/quests/@me', retries: 0 }), 20000, 'Quest list request');
       var body = isObj(res) && isObj(res.body) ? res.body : res;
       var q = isObj(body) && Array.isArray(body.quests) ? body.quests : null;
       var x = isObj(body) && (Array.isArray(body.excluded_quests) ? body.excluded_quests : Array.isArray(body.excludedQuests) ? body.excludedQuests : null);
@@ -951,7 +964,7 @@
     if (sealed.trafficMetadataSealed) body0.traffic_metadata_sealed = sealed.trafficMetadataSealed;
     viaPlugin++;
     tally();
-    try { res = await http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }); }
+    try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }), 20000, 'Accept request'); }
     finally { viaPlugin--; }
     if (isObj(res) && (res.ok === false || (typeof res.status === 'number' && res.status >= 400))) throw res;
     var body = isObj(res) && isObj(res.body) ? res.body : res;
@@ -984,7 +997,7 @@
         viaPlugin++;
         var res;
         tally();
-        try { res = await http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/claim-reward', body: body, retries: 0 }); }
+        try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/claim-reward', body: body, retries: 0 }), 20000, 'Claim request'); }
         finally { viaPlugin--; }
         var rb = isObj(res) && isObj(res.body) ? res.body : res;
         var errs = isObj(rb) && Array.isArray(rb.errors) ? rb.errors : [];
@@ -1194,25 +1207,49 @@
     } catch (e) {}
     return null;
   }
+  // Splits long text into <=limit chunks, breaking on line boundaries where it can so a row is never cut in half.
+  function chunkText(text, limit) {
+    var lines = String(text).split('\n'), out = [], cur = '';
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      while (ln.length > limit) { if (cur) { out.push(cur); cur = ''; } out.push(ln.slice(0, limit)); ln = ln.slice(limit); }
+      var next = cur ? cur + '\n' + ln : ln;
+      if (next.length > limit) { out.push(cur); cur = ln; } else cur = next;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [''];
+  }
+  async function sendWebhookText(content) {
+    var url = webhookUrl();
+    var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: content, allowed_mentions: { parse: [] } }) });
+    if (!r.ok) throw new Error('webhook answered ' + r.status);
+  }
   // Plain fetch on purpose: it never carries the Discord token, which the Discord HTTP client adds to its own requests.
+  // Tries a real file attachment first; if that isn't supported here (or the Blob it built came out empty - seen on
+  // some RN builds where Blob-from-string silently produces zero bytes), falls back to the text content split across
+  // as many webhook messages as it needs, so a long report is never silently cut down to one message's worth.
   async function postWebhook(content, fileName, fileText) {
     var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
     if (fileName && typeof FormData === 'function' && typeof Blob === 'function') {
       try {
+        var blob = new Blob([fileText], { type: 'text/plain' });
+        if (fileText && blob && blob.size === 0) throw new Error('empty blob, skip to text');
         var fd = new FormData();
         fd.append('payload_json', JSON.stringify(payload));
-        fd.append('files[0]', new Blob([fileText], { type: 'text/plain' }), fileName);
+        fd.append('files[0]', blob, fileName);
         var r1 = await fetch(url, { method: 'POST', body: fd });
         if (r1.ok) return 'file';
         if (r1.status === 429 || r1.status === 404 || r1.status === 401) throw new Error('webhook answered ' + r1.status);
-      } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no file support here: send as text below */ }
+      } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no usable file here: send as text below */ }
     }
-    if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
-    var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (!r2.ok) throw new Error('webhook answered ' + r2.status);
-    return 'text';
+    var body = fileText ? String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''") + '\n```' : String(content);
+    var parts = chunkText(body, 1900);
+    for (var i = 0; i < parts.length; i++) {
+      await sendWebhookText(parts.length > 1 ? '(' + (i + 1) + '/' + parts.length + ') ' + parts[i] : parts[i]);
+    }
+    return parts.length > 1 ? 'text:' + parts.length : 'text';
   }
   function nextReportNo() {
     var c = cfgNow(), id = c.installId || randomId(), n = (Number(c.reportSeq) || 0) + 1;
@@ -1602,6 +1639,7 @@
       parseRegions: parseRegions, inferRegion: inferRegion, access: access, rateLimited: rateLimited, guessLanguage: guessLanguage,
       groupQuests: groupQuests, reportJson: reportJson, sendReport: sendReport, countInstall: countInstall, readInstallCount: readInstallCount, installsOn: installsOn, setStorage: function (cache) { storageRef = { cache: cache, set: function (p) { Object.assign(cache, p); return Promise.resolve(); } }; }, webhookOn: webhookOn, nextReportNo: nextReportNo, isCaptcha: isCaptcha, trimQuest: trimQuest, newestIds: newestIds, loadSnapshot: loadSnapshot,
       snapshotState: function () { return { at: snapshotAt, q: selfQuests, x: selfExcluded, selfAt: selfAt }; }, cname: cname, flag: flag, describe: describe, redact: redact, bar: bar, timeLeft: timeLeft, regionLabel: regionLabel,
+      withTimeout: withTimeout,
       state: function () { return { backoffUntil: backoffUntil, backoffLevel: backoffLevel }; },
       reset: function () { backoffUntil = 0; backoffLevel = 0; lastLimitAt = 0; },
       setRegions: function (m) { regionMap = m; replacedBy = {}; },
@@ -1618,7 +1656,13 @@
     start: function (ctx) {
       var cleanup = ctx.cleanup;
       storageRef = ctx.jsonStorage;
-      if (ctx.plugin.startedLate) { ctx.plugin.requireReload(); return; }
+      // Enabling the plugin without restarting the app counts as a late start. We used to stop here and make
+      // Valenced ask for a reload before anything ran, which meant auto-claim/auto-accept (and everything else)
+      // stayed off until the user did that manually. Nothing below depends on init-time module state - the
+      // Discord API access is all resolved lazily, the HTTP/gateway patches apply whenever they're installed - so
+      // a late start can safely run the background loop right away. Still tell Valenced a reload would be welcome,
+      // in case it wants to show its own notice about it, but don't block on it.
+      if (ctx.plugin.startedLate) { try { ctx.plugin.requireReload(); } catch (e) {} }
 
       // Discord's Quests screen can be left showing an old (empty) answer after the connection changes.
       // When it shows no quests but our own fresh copy has some, ask Discord to reload its list (at most every 30 s).

@@ -66,7 +66,7 @@
     if (!http || typeof http.get !== 'function') { selfStatus = 'Discord HTTP client not ready yet'; return false; }
     try {
       tally();
-      var res = await http.get({ url: '/quests/@me', retries: 0 });
+      var res = await withTimeout(http.get({ url: '/quests/@me', retries: 0 }), 20000, 'Quest list request');
       var body = isObj(res) && isObj(res.body) ? res.body : res;
       var q = isObj(body) && Array.isArray(body.quests) ? body.quests : null;
       var x = isObj(body) && (Array.isArray(body.excluded_quests) ? body.excluded_quests : Array.isArray(body.excludedQuests) ? body.excludedQuests : null);

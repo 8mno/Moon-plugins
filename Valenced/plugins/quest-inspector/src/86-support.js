@@ -13,25 +13,49 @@
     } catch (e) {}
     return null;
   }
+  // Splits long text into <=limit chunks, breaking on line boundaries where it can so a row is never cut in half.
+  function chunkText(text, limit) {
+    var lines = String(text).split('\n'), out = [], cur = '';
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      while (ln.length > limit) { if (cur) { out.push(cur); cur = ''; } out.push(ln.slice(0, limit)); ln = ln.slice(limit); }
+      var next = cur ? cur + '\n' + ln : ln;
+      if (next.length > limit) { out.push(cur); cur = ln; } else cur = next;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [''];
+  }
+  async function sendWebhookText(content) {
+    var url = webhookUrl();
+    var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: content, allowed_mentions: { parse: [] } }) });
+    if (!r.ok) throw new Error('webhook answered ' + r.status);
+  }
   // Plain fetch on purpose: it never carries the Discord token, which the Discord HTTP client adds to its own requests.
+  // Tries a real file attachment first; if that isn't supported here (or the Blob it built came out empty - seen on
+  // some RN builds where Blob-from-string silently produces zero bytes), falls back to the text content split across
+  // as many webhook messages as it needs, so a long report is never silently cut down to one message's worth.
   async function postWebhook(content, fileName, fileText) {
     var url = webhookUrl();
     if (!webhookOn() || typeof fetch !== 'function') throw new Error('webhook not set');
     var payload = { content: String(content).slice(0, 1900), allowed_mentions: { parse: [] } };
     if (fileName && typeof FormData === 'function' && typeof Blob === 'function') {
       try {
+        var blob = new Blob([fileText], { type: 'text/plain' });
+        if (fileText && blob && blob.size === 0) throw new Error('empty blob, skip to text');
         var fd = new FormData();
         fd.append('payload_json', JSON.stringify(payload));
-        fd.append('files[0]', new Blob([fileText], { type: 'text/plain' }), fileName);
+        fd.append('files[0]', blob, fileName);
         var r1 = await fetch(url, { method: 'POST', body: fd });
         if (r1.ok) return 'file';
         if (r1.status === 429 || r1.status === 404 || r1.status === 401) throw new Error('webhook answered ' + r1.status);
-      } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no file support here: send as text below */ }
+      } catch (e) { if (/webhook answered/.test(String(e && e.message))) throw e; /* no usable file here: send as text below */ }
     }
-    if (fileText) payload.content = (String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''")).slice(0, 1890) + '\n```';
-    var r2 = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (!r2.ok) throw new Error('webhook answered ' + r2.status);
-    return 'text';
+    var body = fileText ? String(content) + '\n```\n' + String(fileText).replace(/```/g, "'''") + '\n```' : String(content);
+    var parts = chunkText(body, 1900);
+    for (var i = 0; i < parts.length; i++) {
+      await sendWebhookText(parts.length > 1 ? '(' + (i + 1) + '/' + parts.length + ') ' + parts[i] : parts[i]);
+    }
+    return parts.length > 1 ? 'text:' + parts.length : 'text';
   }
   function nextReportNo() {
     var c = cfgNow(), id = c.installId || randomId(), n = (Number(c.reportSeq) || 0) + 1;

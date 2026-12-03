@@ -187,6 +187,29 @@ test('game name falls back to the game title when the application is "Discord"',
     console.log('PASS report falls back to text when files are not supported');
   } catch (e) { bad++; console.log('FAIL report fallback: ' + e.message); }
 
+  try {
+    // Seen on some RN builds: FormData/Blob exist but Blob-from-string silently comes out empty. Must still
+    // fall back to text rather than "succeeding" with a zero-byte attachment Discord would show as blank.
+    calls.length = 0; globalThis.Blob = class { constructor() { this.size = 0; } };
+    const r = await t2.sendReport('x'.repeat(10)); assert.strictEqual(r.how, 'text');
+    assert(JSON.parse(calls[0].init.body).content.includes('xxxxxxxxxx'));
+    console.log('PASS report falls back to text when Blob comes out empty (zero-byte attachment avoided)');
+  } catch (e) { bad++; console.log('FAIL empty-blob fallback: ' + e.message); }
+
+  try {
+    // A report text long enough to blow past one Discord message (2000 chars) must go out in full, as several
+    // messages, never silently truncated down to the first ~1900 characters.
+    calls.length = 0; globalThis.Blob = undefined;
+    const big = Array.from({ length: 80 }, (_, i) => 'line ' + i + ' '.repeat(5) + 'x'.repeat(30)).join('\n');
+    const r = await t2.sendReport(big);
+    assert(/^text:\d+$/.test(r.how), r.how);
+    const n = Number(r.how.split(':')[1]); assert(n > 1, 'expected multiple chunks, got ' + n);
+    assert.strictEqual(calls.length, n);
+    const sent = calls.map(c => JSON.parse(c.init.body).content).join('');
+    for (let i = 0; i < 80; i++) assert(sent.includes('line ' + i + ' '), 'missing line ' + i + ' in sent chunks');
+    console.log('PASS a long report is split across multiple webhook messages instead of being cut short');
+  } catch (e) { bad++; console.log('FAIL long report chunking: ' + e.message); }
+
   // only after the report stage is fully done do we swap the mock for the install counter
   const src2 = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
   new Function('valenced', 'plugin', src2.replace('})({});', '})(globalThis.__EXP3 = {});'))(deep(), (o) => o);
@@ -214,6 +237,21 @@ test('game name falls back to the game title when the application is "Discord"',
     const n = t3.readInstallCount(); assert.strictEqual(typeof n, 'number'); assert.strictEqual(n, 7);
     console.log('PASS reading the install count returns the cached total (a fresh read never increments it)');
   } catch (e) { bad++; console.log('FAIL read install count: ' + e.message); }
+
+  try {
+    // A request that never settles (seen occasionally on flaky connections) must not be able to wedge a
+    // background feature off forever - this is what lets auto-claim/auto-accept keep working without the
+    // user having to reload the app.
+    let threw = null;
+    try { await t.withTimeout(new Promise(() => {}), 20, 'X request'); } catch (e) { threw = e; }
+    assert(threw && /X request timed out/.test(threw.message));
+    const v = await t.withTimeout(Promise.resolve(42), 2000, 'Y');
+    assert.strictEqual(v, 42);
+    let threw2 = null;
+    try { await t.withTimeout(Promise.reject(new Error('boom')), 2000, 'Z'); } catch (e) { threw2 = e; }
+    assert(threw2 && threw2.message === 'boom');
+    console.log('PASS withTimeout rejects a hung request without touching one that settles on its own');
+  } catch (e) { bad++; console.log('FAIL withTimeout: ' + e.message); }
 
   process.exit(bad ? 1 : 0);
 })();
