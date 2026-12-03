@@ -489,10 +489,23 @@
               "version": "*"
             }
           }
+        },
+        "0.9.9": {
+          "url": "https://8mno.github.io/Moon-plugins/Valenced/pool/moon.quest-inspector@0.9.9.zip",
+          "sha256": "69f953b3c75b999c256d3d890a165cf269752323a44715397d9f68dbffaa64fd",
+          "size": 39848,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
         }
       },
       "channels": {
-        "latest": "0.9.8"
+        "latest": "0.9.9"
       }
     }
   }
