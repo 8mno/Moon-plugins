@@ -66,7 +66,10 @@
     setMeta(merged, Date.now());
     metaNextAt = Date.now() + (errs.length ? META_RETRY_FAIL : META_RETRY_OK);
     metaStatus = Object.keys(metaMap).length + ' quests' + (errs.length ? ' (some files failed)' : '');
-    try { if (storageRef) await storageRef.set({ meta: found, metaAt: metaAt }); } catch (e2) {}
+    // Persist the whole accumulated map, not just what this run found - storage replaces the "meta" key
+    // wholesale rather than merging into it, so saving only the new entries silently threw away every
+    // quest name learned in an earlier session the moment the app was reloaded.
+    try { if (storageRef) await storageRef.set({ meta: metaMap, metaAt: metaAt }); } catch (e2) {}
     return n > 0;
   }
   function maybeMeta() {

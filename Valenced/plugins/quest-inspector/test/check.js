@@ -18,7 +18,17 @@ const checks = [
   ['claims a finished quest exactly once', (o) => (o.match(/toast QI_CLAIM_11111/g) || []).length === 1],
   ['shows the finished quest as ready to claim', /ready to claim/],
   ['index.js matches src/ (run node build.js)', () => require('../build.js').bundle() === require('fs').readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')],
-  ['has no plugin errors', (o) => !/^ERR /m.test(o)]
+  ['has no plugin errors', (o) => !/^ERR /m.test(o)],
+  // Both meta-learning spots (the tracker-file fetch and the single-quest probe) must persist the whole
+  // accumulated map, not just what that one run found - storage replaces the "meta"/"gone"/"locked" keys
+  // outright rather than merging into them, so saving only the increment quietly throws away every quest
+  // name (and gone/locked mark) learned in an earlier session on the next reload.
+  ['quest recognition is persisted cumulatively, not just the latest batch', () => {
+    const src = require('fs').readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    const noIncrementalMeta = !/storageRef\.set\(\s*\{\s*meta:\s*found/.test(src);
+    const savesFullMeta = (src.match(/storageRef\.set\(\s*\{\s*meta:\s*metaMap/g) || []).length === 2;
+    return noIncrementalMeta && savesFullMeta;
+  }]
 ];
 let bad = 0;
 checks.forEach(([name, test]) => {

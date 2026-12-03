@@ -74,7 +74,9 @@
     Object.assign(lockedMap, locked);
     probeNextAt = Date.now() + (todo.length > batch.length ? 15 * 60000 : META_RETRY_OK);
     probeStatus = n.ok + ' active, ' + n.gone + ' expired, ' + n.locked + ' not offered to you, ' + n.err + ' unclear' + (lastErr ? ' (' + lastErr + ')' : '');
-    try { if (storageRef) await storageRef.set({ meta: found, gone: gone, locked: locked }); } catch (e2) {}
+    // Same reasoning as fetchMeta(): save the full accumulated maps, not just this batch's new entries,
+    // since storage replaces each key outright rather than merging into it.
+    try { if (storageRef) await storageRef.set({ meta: metaMap, gone: goneMap, locked: lockedMap }); } catch (e2) {}
     return n.ok + n.gone + n.locked > 0;
   }
   function maybeProbe() {
