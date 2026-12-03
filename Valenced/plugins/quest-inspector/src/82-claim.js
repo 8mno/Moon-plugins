@@ -73,6 +73,9 @@
   }
   async function claimList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
+    // Discord already asked for a pause: sending a batch now would just fail the same way and stretch the
+    // pause out further, so wait it out instead of hammering it.
+    if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [];
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -101,8 +104,11 @@
     // needs a list loaded by the plugin in the last 20 minutes: the saved copy is never enough
     if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil || Date.now() < questBlockedUntil) return;
     var base = new Set(Array.isArray(c.aaBase) ? c.aaBase : []);
-    var todo = unify(collect()).filter(function (x) {
-      if (base.has(x.id) || LIVE_STATUSES.indexOf(x.status) < 0) return false;
+    // Skip anything our own region data already says "no" for: attempting it anyway just burns a request
+    // Discord is going to refuse, pushing the account toward a 429 for no benefit - the same reasoning behind
+    // liveUsable() for the manual "Accept all" buttons.
+    var todo = liveUsable(unify(collect()), false).filter(function (x) {
+      if (base.has(x.id)) return false;
       var t = own(aaTried, x.id);
       return !t || (t.n < 2 && Date.now() - t.at > 30 * 60000);
     }).slice(0, 3);
@@ -133,6 +139,7 @@
   }
   async function acceptList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
+    if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [], lockedCount = 0, delay = cfgNow().acceptDelay;
     for (var i = 0; i < list.length; i++) {
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');

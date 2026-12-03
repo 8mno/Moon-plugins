@@ -14,7 +14,8 @@
       setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
       pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
       setBlocked: function (t) { questBlockedUntil = t; }, unify: unify, applyView: applyView, healthItems: healthItems,
-      claimOne: claimOne, enrollOne: enrollOne
+      liveUsable: liveUsable, trailingText: trailingText,
+      claimOne: claimOne, enrollOne: enrollOne, claimList: claimList, acceptList: acceptList
     };
   }
   exports.default = plugin({
@@ -194,10 +195,7 @@
         var useTrailing = function () {
           var t = React.useState(0);
           React.useEffect(function () { var i = setInterval(function () { t[1](function (n) { return n + 1; }); }, 6000); return function () { clearInterval(i); }; }, []);
-          try {
-            var all = unify(collect()), n = all.filter(function (x) { return x.hidden && (LIVE_STATUSES.indexOf(x.status) >= 0 || x.status === 'enrolled'); }).length;
-            return n ? n + ' hidden' : (all.length ? all.length + ' quests' : '');
-          } catch (e) { return ''; }
+          try { return trailingText(unify(collect())); } catch (e) { return ''; }
         };
         var register = function () {
           offs.push(S.registerSettingsItem(ROW, {

@@ -239,6 +239,20 @@ test('game name falls back to the game title when the application is "Discord"',
   } catch (e) { bad++; console.log('FAIL read install count: ' + e.message); }
 
   try {
+    // While Discord has us in a backoff, bulk actions must not hammer it anyway (that only stretches the
+    // pause out further) - they should bail with a clear message and send nothing.
+    t.reset(); t.setQuests([], []);
+    t.rateLimited({ status: 429, body: { retry_after: 120 } });
+    let msg1 = null, msg2 = null;
+    await t.claimList([{ id: ID1 }], (m) => { msg1 = m; });
+    await t.acceptList([{ id: ID2 }], (m) => { msg2 = m; });
+    assert(msg1 && /pause/i.test(msg1), 'claimList should report the pause, got: ' + msg1);
+    assert(msg2 && /pause/i.test(msg2), 'acceptList should report the pause, got: ' + msg2);
+    t.reset();
+    console.log('PASS claimList/acceptList refuse to run while Discord has us in a backoff');
+  } catch (e) { bad++; console.log('FAIL backoff guard on bulk actions: ' + e.message); }
+
+  try {
     // A request that never settles (seen occasionally on flaky connections) must not be able to wedge a
     // background feature off forever - this is what lets auto-claim/auto-accept keep working without the
     // user having to reload the app.
@@ -305,6 +319,25 @@ test('applyView filters by status/region/search and sorts soonest-first', () => 
   assert.deepStrictEqual(t.applyView(list, Object.assign({}, base, { filter: 'enrolled' }), '').map((x) => x.id), ['1']);
   assert.deepStrictEqual(t.applyView(list, Object.assign({}, base, { filter: 'finished' }), '').map((x) => x.id), ['3']);
   assert.deepStrictEqual(t.applyView([mk('1', { name: 'Foo Quest' }), mk('2', { name: 'Bar' })], base, 'foo').map((x) => x.id), ['1']);
+});
+
+test('liveUsable skips quests our own region data already says no to', () => {
+  t.setRegions({ [ID1]: { g: false, i: ['US'], e: [], a: false, r: '' }, [ID2]: { g: true, i: [], e: [], a: false, r: '' } });
+  t.setLearned({});
+  t.setUser(['IQ']);
+  const mk = (id, o) => Object.assign({ id, name: id, status: 'available', hidden: true }, o);
+  const list = [mk(ID1), mk(ID2), mk(ID3, { hidden: false })];
+  // ID1 is US-only and we're in IQ -> 'no', skipped; ID2 is global -> 'yes', kept; ID3 unknown region but not hidden.
+  assert.deepStrictEqual(t.liveUsable(list, true).map((x) => x.id), [ID2]);
+  assert.deepStrictEqual(t.liveUsable(list, false).map((x) => x.id), [ID2, ID3]);
+  t.setRegions({}); t.setLearned({}); t.setUser([]);
+});
+
+test('trailingText: claimable rewards win, then hidden live/enrolled quests, else blank (never a raw total)', () => {
+  const mk = (o) => Object.assign({ id: '1', hidden: false, status: 'claimed', claimable: false }, o);
+  assert.strictEqual(t.trailingText([mk({ claimable: true }), mk({ claimable: true })]), '2 to claim');
+  assert.strictEqual(t.trailingText([mk({ hidden: true, status: 'available' }), mk({ hidden: true, status: 'enrolled' }), mk({ hidden: false, status: 'available' })]), '2 hidden');
+  assert.strictEqual(t.trailingText([mk({}), mk({ status: 'expired' })]), '');
 });
 
 test('healthItems never throws and returns one row per moving part', () => {

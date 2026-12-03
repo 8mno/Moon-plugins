@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.8';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.9.9';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -893,6 +893,28 @@
     });
     return out;
   }
+  // The "take all" actions (manual and background) share this: a quest with a live status but that our own
+  // region data already says "no" for is not actually available to this account - attempting it anyway only
+  // burns a request Discord is going to refuse, which is wasted budget that pushes the account toward a 429
+  // sooner. A single quest's own "Accept"/"Try accept anyway" button bypasses this on purpose, since that is
+  // an explicit, one-at-a-time choice rather than a bulk action; "Retry refused quests" also bypasses it, since
+  // its whole point is to re-check quests after a region change.
+  function liveUsable(list, hiddenOnly) {
+    return list.filter(function (x) {
+      if (LIVE_STATUSES.indexOf(x.status) < 0) return false;
+      if (hiddenOnly && !x.hidden) return false;
+      return access(x.id) !== 'no';
+    });
+  }
+  // The small trailing text next to "Quest Inspector" in Valenced's own settings list. A finished quest with
+  // an unclaimed reward is the most actionable thing to surface there, so it wins over everything else; a
+  // plain quest-count fallback (most of it probably claimed or expired) is less useful than no badge at all.
+  function trailingText(all) {
+    var claimableN = all.filter(function (x) { return x.claimable; }).length;
+    if (claimableN) return claimableN + ' to claim';
+    var hiddenN = all.filter(function (x) { return x.hidden && (LIVE_STATUSES.indexOf(x.status) >= 0 || x.status === 'enrolled'); }).length;
+    return hiddenN ? hiddenN + ' hidden' : '';
+  }
 
   // ---------- record what the server says to every accept (ours and Discord's own button) ----------
   var enrollLog = [];       // newest last, capped
@@ -1046,6 +1068,9 @@
   }
   async function claimList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
+    // Discord already asked for a pause: sending a batch now would just fail the same way and stretch the
+    // pause out further, so wait it out instead of hammering it.
+    if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [];
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -1074,8 +1099,11 @@
     // needs a list loaded by the plugin in the last 20 minutes: the saved copy is never enough
     if (!c.autoAccept || autoAccepting || selfAt <= 0 || Date.now() - selfAt > 20 * 60000 || Date.now() < backoffUntil || Date.now() < questBlockedUntil) return;
     var base = new Set(Array.isArray(c.aaBase) ? c.aaBase : []);
-    var todo = unify(collect()).filter(function (x) {
-      if (base.has(x.id) || LIVE_STATUSES.indexOf(x.status) < 0) return false;
+    // Skip anything our own region data already says "no" for: attempting it anyway just burns a request
+    // Discord is going to refuse, pushing the account toward a 429 for no benefit - the same reasoning behind
+    // liveUsable() for the manual "Accept all" buttons.
+    var todo = liveUsable(unify(collect()), false).filter(function (x) {
+      if (base.has(x.id)) return false;
       var t = own(aaTried, x.id);
       return !t || (t.n < 2 && Date.now() - t.at > 30 * 60000);
     }).slice(0, 3);
@@ -1106,6 +1134,7 @@
   }
   async function acceptList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
+    if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [], lockedCount = 0, delay = cfgNow().acceptDelay;
     for (var i = 0; i < list.length; i++) {
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -1395,12 +1424,15 @@
     var crashed = null, d = { storeFound: false, fromSnapshot: false }, all = [];
     try { d = collect(); all = unify(d); } catch (e) { crashed = errText(e); }
     var view = applyView(all, c, qS[0]);
-    var live = all.filter(function (x) { return LIVE_STATUSES.indexOf(x.status) >= 0; });
     var claimable = all.filter(function (x) { return x.claimable; });
-    var liveHidden = live.filter(function (x) { return x.hidden; });
+    var liveHiddenAll = all.filter(function (x) { return x.hidden && LIVE_STATUSES.indexOf(x.status) >= 0; });
+    var live = liveUsable(all, false);
+    var liveHidden = liveUsable(all, true);
     var hiddenCount = all.filter(function (x) { return x.hidden; }).length;
     var hasHttp = !!httpModule();
-    var cc = countryCounts(liveHidden);
+    // the country breakdown is for picking a VPN country, so it needs every hidden live quest, including the
+    // ones this account cannot reach right now - those are the point of the list.
+    var cc = countryCounts(liveHiddenAll);
     function showCountries() {
       var lines = cc.top.map(function (code) { return flag(code, true) + ': ' + cc.counts[code]; });
       if (cc.globalN) lines.push('\uD83C\uDF10 global: ' + cc.globalN);
@@ -1529,12 +1561,12 @@
         h(Design.TableRowGroup, { title: 'Accept' },
           h(Design.TableRow, {
             label: 'Accept all live hidden (' + liveHidden.length + ')',
-            subLabel: 'Hidden quests that are available now. Skips expired, accepted and finished ones.',
+            subLabel: 'Hidden quests that are available now. Skips expired, accepted, finished, and known region-refused ones.',
             onPress: function () { confirmAccept(liveHidden, 'Accept ' + liveHidden.length + ' hidden quests?'); }
           }),
           h(Design.TableRow, {
             label: 'Accept all available (' + live.length + ')',
-            subLabel: 'Every quest you have not accepted yet, hidden or not.',
+            subLabel: 'Every quest you have not accepted yet, hidden or not, except ones already known to be refused in your region.',
             onPress: function () { confirmAccept(live, 'Accept ' + live.length + ' quests?'); }
           }),
           !!claimable.length && h(Design.TableRow, {
@@ -1648,7 +1680,8 @@
       setQuests: function (q, x) { selfQuests = q; selfExcluded = x || []; selfAt = Date.now(); },
       pushState: function () { return { hooked: pushHooked, seen: pushSeen, blockedUntil: questBlockedUntil }; },
       setBlocked: function (t) { questBlockedUntil = t; }, unify: unify, applyView: applyView, healthItems: healthItems,
-      claimOne: claimOne, enrollOne: enrollOne
+      liveUsable: liveUsable, trailingText: trailingText,
+      claimOne: claimOne, enrollOne: enrollOne, claimList: claimList, acceptList: acceptList
     };
   }
   exports.default = plugin({
@@ -1828,10 +1861,7 @@
         var useTrailing = function () {
           var t = React.useState(0);
           React.useEffect(function () { var i = setInterval(function () { t[1](function (n) { return n + 1; }); }, 6000); return function () { clearInterval(i); }; }, []);
-          try {
-            var all = unify(collect()), n = all.filter(function (x) { return x.hidden && (LIVE_STATUSES.indexOf(x.status) >= 0 || x.status === 'enrolled'); }).length;
-            return n ? n + ' hidden' : (all.length ? all.length + ' quests' : '');
-          } catch (e) { return ''; }
+          try { return trailingText(unify(collect())); } catch (e) { return ''; }
         };
         var register = function () {
           offs.push(S.registerSettingsItem(ROW, {

@@ -235,4 +235,26 @@
     });
     return out;
   }
+  // The "take all" actions (manual and background) share this: a quest with a live status but that our own
+  // region data already says "no" for is not actually available to this account - attempting it anyway only
+  // burns a request Discord is going to refuse, which is wasted budget that pushes the account toward a 429
+  // sooner. A single quest's own "Accept"/"Try accept anyway" button bypasses this on purpose, since that is
+  // an explicit, one-at-a-time choice rather than a bulk action; "Retry refused quests" also bypasses it, since
+  // its whole point is to re-check quests after a region change.
+  function liveUsable(list, hiddenOnly) {
+    return list.filter(function (x) {
+      if (LIVE_STATUSES.indexOf(x.status) < 0) return false;
+      if (hiddenOnly && !x.hidden) return false;
+      return access(x.id) !== 'no';
+    });
+  }
+  // The small trailing text next to "Quest Inspector" in Valenced's own settings list. A finished quest with
+  // an unclaimed reward is the most actionable thing to surface there, so it wins over everything else; a
+  // plain quest-count fallback (most of it probably claimed or expired) is less useful than no badge at all.
+  function trailingText(all) {
+    var claimableN = all.filter(function (x) { return x.claimable; }).length;
+    if (claimableN) return claimableN + ' to claim';
+    var hiddenN = all.filter(function (x) { return x.hidden && (LIVE_STATUSES.indexOf(x.status) >= 0 || x.status === 'enrolled'); }).length;
+    return hiddenN ? hiddenN + ' hidden' : '';
+  }
 

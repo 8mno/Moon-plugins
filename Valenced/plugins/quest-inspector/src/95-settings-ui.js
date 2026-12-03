@@ -59,12 +59,15 @@
     var crashed = null, d = { storeFound: false, fromSnapshot: false }, all = [];
     try { d = collect(); all = unify(d); } catch (e) { crashed = errText(e); }
     var view = applyView(all, c, qS[0]);
-    var live = all.filter(function (x) { return LIVE_STATUSES.indexOf(x.status) >= 0; });
     var claimable = all.filter(function (x) { return x.claimable; });
-    var liveHidden = live.filter(function (x) { return x.hidden; });
+    var liveHiddenAll = all.filter(function (x) { return x.hidden && LIVE_STATUSES.indexOf(x.status) >= 0; });
+    var live = liveUsable(all, false);
+    var liveHidden = liveUsable(all, true);
     var hiddenCount = all.filter(function (x) { return x.hidden; }).length;
     var hasHttp = !!httpModule();
-    var cc = countryCounts(liveHidden);
+    // the country breakdown is for picking a VPN country, so it needs every hidden live quest, including the
+    // ones this account cannot reach right now - those are the point of the list.
+    var cc = countryCounts(liveHiddenAll);
     function showCountries() {
       var lines = cc.top.map(function (code) { return flag(code, true) + ': ' + cc.counts[code]; });
       if (cc.globalN) lines.push('\uD83C\uDF10 global: ' + cc.globalN);
@@ -193,12 +196,12 @@
         h(Design.TableRowGroup, { title: 'Accept' },
           h(Design.TableRow, {
             label: 'Accept all live hidden (' + liveHidden.length + ')',
-            subLabel: 'Hidden quests that are available now. Skips expired, accepted and finished ones.',
+            subLabel: 'Hidden quests that are available now. Skips expired, accepted, finished, and known region-refused ones.',
             onPress: function () { confirmAccept(liveHidden, 'Accept ' + liveHidden.length + ' hidden quests?'); }
           }),
           h(Design.TableRow, {
             label: 'Accept all available (' + live.length + ')',
-            subLabel: 'Every quest you have not accepted yet, hidden or not.',
+            subLabel: 'Every quest you have not accepted yet, hidden or not, except ones already known to be refused in your region.',
             onPress: function () { confirmAccept(live, 'Accept ' + live.length + ' quests?'); }
           }),
           !!claimable.length && h(Design.TableRow, {
