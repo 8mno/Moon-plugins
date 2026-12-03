@@ -9,10 +9,12 @@
   function markRefused(id, e) {
     var kind = refusalKind(e);
     if (!kind) return;
-    var one = {}; one[id] = Date.now();
-    (kind === 'gone' ? goneMap : lockedMap)[id] = one[id];
+    (kind === 'gone' ? goneMap : lockedMap)[id] = Date.now();
     if (kind === 'locked') learn(id, false);
-    try { if (storageRef) storageRef.set(kind === 'gone' ? { gone: one } : { locked: one }).catch(function () {}); } catch (e2) {}
+    // Full map, same reasoning as elsewhere: storage replaces "gone"/"locked" outright, and this path
+    // (a refusal hit during a live accept/claim, not the batch prober) was overwriting whatever the
+    // batch prober had just correctly saved down to this one quest.
+    try { if (storageRef) storageRef.set(kind === 'gone' ? { gone: goneMap } : { locked: lockedMap }).catch(function () {}); } catch (e2) {}
   }
   function bodyPreview(b) { try { return JSON.stringify(b).slice(0, 200); } catch (e) { return ''; } }
 

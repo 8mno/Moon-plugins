@@ -19,15 +19,22 @@ const checks = [
   ['shows the finished quest as ready to claim', /ready to claim/],
   ['index.js matches src/ (run node build.js)', () => require('../build.js').bundle() === require('fs').readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')],
   ['has no plugin errors', (o) => !/^ERR /m.test(o)],
-  // Both meta-learning spots (the tracker-file fetch and the single-quest probe) must persist the whole
-  // accumulated map, not just what that one run found - storage replaces the "meta"/"gone"/"locked" keys
-  // outright rather than merging into them, so saving only the increment quietly throws away every quest
-  // name (and gone/locked mark) learned in an earlier session on the next reload.
-  ['quest recognition is persisted cumulatively, not just the latest batch', () => {
+  // Every spot that teaches the plugin something about a quest (tracker-file fetch, single-quest probe,
+  // a live refusal hit during accept/claim, learning a region from a real server answer) must persist the
+  // whole accumulated map, never just what that one call found - storage replaces the "meta"/"gone"/
+  // "locked"/"learned" keys outright rather than merging into them, so saving only the increment quietly
+  // throws away everything learned in an earlier session (or even earlier in the same one) on the next
+  // write to that key.
+  ['quest recognition is persisted cumulatively, not just the latest increment', () => {
     const src = require('fs').readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
-    const noIncrementalMeta = !/storageRef\.set\(\s*\{\s*meta:\s*found/.test(src);
+    const noIncremental = !/storageRef\.set\(\s*\{\s*meta:\s*found/.test(src)
+      && !/\{\s*gone:\s*one\s*\}/.test(src) && !/\{\s*locked:\s*one\s*\}/.test(src)
+      && !/storageRef\.set\(\s*\{\s*learned:\s*one\s*\}/.test(src);
     const savesFullMeta = (src.match(/storageRef\.set\(\s*\{\s*meta:\s*metaMap/g) || []).length === 2;
-    return noIncrementalMeta && savesFullMeta;
+    const savesFullGone = (src.match(/gone:\s*goneMap/g) || []).length === 2;
+    const savesFullLocked = (src.match(/locked:\s*lockedMap/g) || []).length === 2;
+    const savesFullLearned = (src.match(/storageRef\.set\(\s*\{\s*learned:\s*learnedMap/g) || []).length === 1;
+    return noIncremental && savesFullMeta && savesFullGone && savesFullLocked && savesFullLearned;
   }]
 ];
 let bad = 0;

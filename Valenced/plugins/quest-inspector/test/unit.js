@@ -253,6 +253,20 @@ test('game name falls back to the game title when the application is "Discord"',
   } catch (e) { bad++; console.log('FAIL backoff guard on bulk actions: ' + e.message); }
 
   try {
+    // Same reasoning, but for the account-wide "quest enrollment blocked until" cooldown Discord pushes
+    // over the gateway (notably hit by teen accounts capped at a few quests a day) - autoClaim/autoAccept
+    // already respected it, the manual bulk actions should too, instead of failing the same way repeatedly.
+    t.reset(); t.setQuests([], []); t.setBlocked(Date.now() + 5 * 60000);
+    let msg1 = null, msg2 = null;
+    await t.claimList([{ id: ID1 }], (m) => { msg1 = m; });
+    await t.acceptList([{ id: ID2 }], (m) => { msg2 = m; });
+    assert(msg1 && /paused/i.test(msg1), 'claimList should report the account-wide pause, got: ' + msg1);
+    assert(msg2 && /paused/i.test(msg2), 'acceptList should report the account-wide pause, got: ' + msg2);
+    t.setBlocked(0);
+    console.log('PASS claimList/acceptList also respect the account-wide quest-enrollment-blocked cooldown');
+  } catch (e) { bad++; console.log('FAIL questBlockedUntil guard on bulk actions: ' + e.message); }
+
+  try {
     // A request that never settles (seen occasionally on flaky connections) must not be able to wedge a
     // background feature off forever - this is what lets auto-claim/auto-accept keep working without the
     // user having to reload the app.
@@ -344,6 +358,16 @@ test('healthItems never throws and returns one row per moving part', () => {
   const items = t.healthItems();
   assert(Array.isArray(items) && items.length >= 8);
   items.forEach((i) => { assert(typeof i.name === 'string' && i.name); assert([true, false, null].includes(i.ok)); });
+});
+
+test('healthItems reports how many quests have a learned (server-confirmed) region', () => {
+  t.setLearned({});
+  let row = t.healthItems().find((i) => i.name === 'Learned regions');
+  assert(row && row.ok === null && /none learned yet/.test(row.detail));
+  t.setLearned({ [ID1]: { y: ['IQ'], n: [] }, [ID2]: { y: [], n: ['US'] } });
+  row = t.healthItems().find((i) => i.name === 'Learned regions');
+  assert(row && row.ok === true && /^2 quests/.test(row.detail), row && row.detail);
+  t.setLearned({});
 });
 
 test('claiming/accepting the same quest id twice at once is rejected the second time, before any request', async () => {

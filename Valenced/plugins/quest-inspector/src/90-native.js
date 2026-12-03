@@ -32,7 +32,8 @@
       var full = materialize(q);
       // Discord's QuestCard crashes on a quest that lacks the data it renders, so only merge complete ones
       if (!full || !cardReady(full)) { skipped++; return; }
-      if (describe(full).status !== 'available' && describe(full).status !== 'enrolled') return;
+      var st = describe(full).status;
+      if (st !== 'available' && st !== 'enrolled') return;
       extra.push(full);
     });
     skippedHidden = skipped;

@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.9.10';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.10.0';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -312,8 +312,10 @@
     if (r[from].indexOf(cc) < 0) r[from] = r[from].concat(cc).slice(-8);
     r[other] = r[other].filter(function (c) { return c !== cc; });
     learnedMap[id] = r;
-    var one = {}; one[id] = r;
-    try { if (storageRef) storageRef.set({ learned: one }).catch(function () {}); } catch (e) {}
+    // Persist the whole accumulated map, not just this one quest's record - storage replaces the
+    // "learned" key outright rather than merging into it, so saving only the latest entry wiped out
+    // every other quest's learned region history on the very next learn() call.
+    try { if (storageRef) storageRef.set({ learned: learnedMap }).catch(function () {}); } catch (e) {}
   }
 
   // ---------- asking Discord whether a hidden quest is still active ----------
@@ -932,10 +934,12 @@
   function markRefused(id, e) {
     var kind = refusalKind(e);
     if (!kind) return;
-    var one = {}; one[id] = Date.now();
-    (kind === 'gone' ? goneMap : lockedMap)[id] = one[id];
+    (kind === 'gone' ? goneMap : lockedMap)[id] = Date.now();
     if (kind === 'locked') learn(id, false);
-    try { if (storageRef) storageRef.set(kind === 'gone' ? { gone: one } : { locked: one }).catch(function () {}); } catch (e2) {}
+    // Full map, same reasoning as elsewhere: storage replaces "gone"/"locked" outright, and this path
+    // (a refusal hit during a live accept/claim, not the batch prober) was overwriting whatever the
+    // batch prober had just correctly saved down to this one quest.
+    try { if (storageRef) storageRef.set(kind === 'gone' ? { gone: goneMap } : { locked: lockedMap }).catch(function () {}); } catch (e2) {}
   }
   function bodyPreview(b) { try { return JSON.stringify(b).slice(0, 200); } catch (e) { return ''; } }
 
@@ -1076,6 +1080,7 @@
     // Discord already asked for a pause: sending a batch now would just fail the same way and stretch the
     // pause out further, so wait it out instead of hammering it.
     if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
+    if (Date.now() < questBlockedUntil) { setMsg('Discord has quest activity paused on this account for ' + Math.ceil((questBlockedUntil - Date.now()) / 60000) + ' min (can happen with a daily limit). Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [];
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -1140,6 +1145,7 @@
   async function acceptList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
     if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
+    if (Date.now() < questBlockedUntil) { setMsg('Discord has quest activity paused on this account for ' + Math.ceil((questBlockedUntil - Date.now()) / 60000) + ' min (can happen with a daily limit). Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [], lockedCount = 0, delay = cfgNow().acceptDelay;
     for (var i = 0; i < list.length; i++) {
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -1180,6 +1186,8 @@
     add(selfAt > 0, 'Quest list', selfAt > 0 ? selfStatus + ', ' + Math.max(0, Math.round((now - selfAt) / 60000)) + ' min ago' : selfStatus);
     add(ipCountry.cc ? true : (cfgNow().detectIp ? false : null), 'Country', ipCountry.cc ? ipCountry.cc + ' (IP)' : (cfgNow().detectIp ? 'not detected: IP check ' + ipCountry.status : 'IP check is off'));
     add(regionsAt > 0, 'Region list', regionsAt > 0 ? regionStatus + ', ' + Math.max(0, Math.round((now - regionsAt) / 3600000)) + 'h old' : regionStatus);
+    var learnedN = Object.keys(learnedMap).length;
+    add(learnedN > 0 ? true : null, 'Learned regions', learnedN ? learnedN + ' quest' + (learnedN === 1 ? '' : 's') + ' learned from real answers (on top of the region list)' : 'none learned yet');
     var known = all.filter(function (x) { return x.known; }).length;
     add(all.length === 0 ? null : (known === all.length ? true : (known > 0 ? null : false)), 'Quest names', known + ' of ' + all.length + ' have details (' + metaStatus + ')');
     var ic = ['new', 'ok', 'bad', 'copy', 'clock'].filter(function (k) { return !!icon(ICONS[k]); });
@@ -1358,7 +1366,8 @@
       var full = materialize(q);
       // Discord's QuestCard crashes on a quest that lacks the data it renders, so only merge complete ones
       if (!full || !cardReady(full)) { skipped++; return; }
-      if (describe(full).status !== 'available' && describe(full).status !== 'enrolled') return;
+      var st = describe(full).status;
+      if (st !== 'available' && st !== 'enrolled') return;
       extra.push(full);
     });
     skippedHidden = skipped;

@@ -44,7 +44,9 @@
     if (r[from].indexOf(cc) < 0) r[from] = r[from].concat(cc).slice(-8);
     r[other] = r[other].filter(function (c) { return c !== cc; });
     learnedMap[id] = r;
-    var one = {}; one[id] = r;
-    try { if (storageRef) storageRef.set({ learned: one }).catch(function () {}); } catch (e) {}
+    // Persist the whole accumulated map, not just this one quest's record - storage replaces the
+    // "learned" key outright rather than merging into it, so saving only the latest entry wiped out
+    // every other quest's learned region history on the very next learn() call.
+    try { if (storageRef) storageRef.set({ learned: learnedMap }).catch(function () {}); } catch (e) {}
   }
 

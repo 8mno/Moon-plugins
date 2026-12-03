@@ -76,6 +76,7 @@
     // Discord already asked for a pause: sending a batch now would just fail the same way and stretch the
     // pause out further, so wait it out instead of hammering it.
     if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
+    if (Date.now() < questBlockedUntil) { setMsg('Discord has quest activity paused on this account for ' + Math.ceil((questBlockedUntil - Date.now()) / 60000) + ' min (can happen with a daily limit). Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [];
     for (var i = 0; i < list.length; i++) {
       setMsg('Claiming ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
@@ -140,6 +141,7 @@
   async function acceptList(list, setMsg) {
     if (!listFresh()) { setMsg('Your quests are still loading. Try again in a moment.'); return; }
     if (Date.now() < backoffUntil) { setMsg('Discord asked for a pause, resuming in ' + Math.ceil((backoffUntil - Date.now()) / 60000) + ' min. Try again after that.'); return; }
+    if (Date.now() < questBlockedUntil) { setMsg('Discord has quest activity paused on this account for ' + Math.ceil((questBlockedUntil - Date.now()) / 60000) + ' min (can happen with a daily limit). Try again after that.'); return; }
     var ok = 0, fail = [], okNames = [], lockedCount = 0, delay = cfgNow().acceptDelay;
     for (var i = 0; i < list.length; i++) {
       setMsg('Accepting ' + (i + 1) + '/' + list.length + ': ' + list[i].name + '...');
