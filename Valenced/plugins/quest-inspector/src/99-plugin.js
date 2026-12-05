@@ -142,13 +142,29 @@
           if (!remMemo) remMemo = new Set(c.reminded);
           var changed = false;
           unify(collect()).forEach(function (x) {
-            if (x.status !== 'enrolled' || !Number.isFinite(x.expMs)) return;
-            var left = x.expMs - Date.now();
-            if (left <= 0 || left > 24 * 3600000) return;
-            var tier = left <= 3 * 3600000 ? '3' : '24', key = x.id + ':' + tier;
-            if (remMemo.has(key)) return;
-            remMemo.add(key); remMemo.add(x.id + ':24'); changed = true;
-            toast('QI_EXP_' + key, (x.known ? x.name : 'A quest') + ' expires in ' + timeLeft(x.expMs).replace(' left', '') + (Number.isFinite(x.progress) ? ' (' + x.progress + '% done)' : ''), false, 'clock');
+            if (x.status === 'enrolled' && Number.isFinite(x.expMs)) {
+              var left = x.expMs - Date.now();
+              if (left > 0 && left <= 24 * 3600000) {
+                var tier = left <= 3 * 3600000 ? '3' : '24', key = x.id + ':' + tier;
+                if (!remMemo.has(key)) {
+                  remMemo.add(key); remMemo.add(x.id + ':24'); changed = true;
+                  toast('QI_EXP_' + key, (x.known ? x.name : 'A quest') + ' expires in ' + timeLeft(x.expMs).replace(' left', '') + (Number.isFinite(x.progress) ? ' (' + x.progress + '% done)' : ''), false, 'clock');
+                }
+              }
+            }
+            // The reward's own, separate deadline (claimMs): if autoClaim is off, stuck in a backoff/cooldown,
+            // or has already used up its retry attempts for this quest, a finished reward can otherwise expire
+            // unclaimed with no warning at all.
+            if (x.claimable && Number.isFinite(x.claimMs)) {
+              var leftC = x.claimMs - Date.now();
+              if (leftC > 0 && leftC <= 24 * 3600000) {
+                var tierC = leftC <= 3 * 3600000 ? 'c3' : 'c24', keyC = x.id + ':' + tierC;
+                if (!remMemo.has(keyC)) {
+                  remMemo.add(keyC); remMemo.add(x.id + ':c24'); changed = true;
+                  toast('QI_CLAIMEXP_' + keyC, (x.known ? x.name : 'A quest') + '’s reward can still be claimed for ' + timeLeft(x.claimMs).replace(' left', '') + ' — claim it before it expires' + (x.reward ? ' (' + x.reward + ')' : ''), true, 'clock');
+                }
+              }
+            }
           });
           if (changed) ctx.jsonStorage.set({ reminded: Array.from(remMemo).slice(-300) }).catch(function () {});
         } catch (e) { ctx.plugin.reportError(e); }

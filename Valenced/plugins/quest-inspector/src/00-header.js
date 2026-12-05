@@ -46,7 +46,7 @@
     autoClaim: true,     // claim the reward by itself when a quest you accepted is finished
     detectIp: true,      // find your country from your IP (api.country.is, then ipwho.is), through the same connection Discord uses
     learned: {},         // quest id -> {y:[countries it worked from], n:[countries Discord refused it from]}
-    remind: true,        // toast when an accepted quest is about to expire
+    remind: true,        // toast when an accepted quest is about to expire, or a finished one's reward is about to stop being claimable
     reminded: [],        // reminders already shown (quest id + tier)
     sendReports: null,   // null = ask on the first "Copy report", then true/false
     installCount: true,  // count this install in the public install counter (see src/86-support.js)

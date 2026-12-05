@@ -17,6 +17,7 @@ const checks = [
   ['accepts hidden quests with location 12', /\/enroll \{"location":12,"metadata_sealed":"M1","traffic_metadata_sealed":"S1"\}|\/enroll \{"location":12/],
   ['claims a finished quest exactly once', (o) => (o.match(/toast QI_CLAIM_11111/g) || []).length === 1],
   ['shows the finished quest as ready to claim', /ready to claim/],
+  ['warns before a finished quest\'s reward (a separate, later deadline) expires unclaimed', (o) => /toast QI_CLAIMEXP_\d+:c3/.test(o)],
   ['index.js matches src/ (run node build.js)', () => require('../build.js').bundle() === require('fs').readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8')],
   ['has no plugin errors', (o) => !/^ERR /m.test(o)],
   // Every spot that teaches the plugin something about a quest (tracker-file fetch, single-quest probe,

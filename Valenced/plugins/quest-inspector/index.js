@@ -49,7 +49,7 @@
     autoClaim: true,     // claim the reward by itself when a quest you accepted is finished
     detectIp: true,      // find your country from your IP (api.country.is, then ipwho.is), through the same connection Discord uses
     learned: {},         // quest id -> {y:[countries it worked from], n:[countries Discord refused it from]}
-    remind: true,        // toast when an accepted quest is about to expire
+    remind: true,        // toast when an accepted quest is about to expire, or a finished one's reward is about to stop being claimable
     reminded: [],        // reminders already shown (quest id + tier)
     sendReports: null,   // null = ask on the first "Copy report", then true/false
     installCount: true,  // count this install in the public install counter (see src/86-support.js)
@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.10.1';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.10.2';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -1637,7 +1637,7 @@
             set({ autoAccept: true, aaBase: all.map(function (z) { return z.id; }).slice(-1000) });
             setMsg('Auto-accept is on. The ' + all.length + ' quests that exist now are left alone.');
           } }),
-          h(Design.TableSwitchRow, { label: 'Remind me before accepted quests expire', subLabel: 'A toast 24 hours and 3 hours before.', value: !!c.remind, onValueChange: function (v) { set({ remind: v }); } }),
+          h(Design.TableSwitchRow, { label: 'Remind me before accepted quests expire', subLabel: 'A toast 24 hours and 3 hours before — and the same for a finished quest’s reward, if it is still unclaimed.', value: !!c.remind, onValueChange: function (v) { set({ remind: v }); } }),
           h(Design.TableSwitchRow, { label: 'Alert me about new quests', subLabel: 'Says when a new quest is a hidden one.', value: !!c.alertNew, onValueChange: function (v) { set({ alertNew: v }); } }),
           h(Design.TableSwitchRow, { label: 'Soonest-expiring first', value: !!c.sortSoonest, onValueChange: function (v) { set({ sortSoonest: v }); } }),
           h(Design.TableSwitchRow, { label: 'Download quest names automatically', subLabel: 'About 5 MB from GitHub, at most every 6 hours, only when hidden quests have no details.', value: !!c.autoMeta, onValueChange: function (v) { set({ autoMeta: v }); } }),
@@ -1826,13 +1826,29 @@
           if (!remMemo) remMemo = new Set(c.reminded);
           var changed = false;
           unify(collect()).forEach(function (x) {
-            if (x.status !== 'enrolled' || !Number.isFinite(x.expMs)) return;
-            var left = x.expMs - Date.now();
-            if (left <= 0 || left > 24 * 3600000) return;
-            var tier = left <= 3 * 3600000 ? '3' : '24', key = x.id + ':' + tier;
-            if (remMemo.has(key)) return;
-            remMemo.add(key); remMemo.add(x.id + ':24'); changed = true;
-            toast('QI_EXP_' + key, (x.known ? x.name : 'A quest') + ' expires in ' + timeLeft(x.expMs).replace(' left', '') + (Number.isFinite(x.progress) ? ' (' + x.progress + '% done)' : ''), false, 'clock');
+            if (x.status === 'enrolled' && Number.isFinite(x.expMs)) {
+              var left = x.expMs - Date.now();
+              if (left > 0 && left <= 24 * 3600000) {
+                var tier = left <= 3 * 3600000 ? '3' : '24', key = x.id + ':' + tier;
+                if (!remMemo.has(key)) {
+                  remMemo.add(key); remMemo.add(x.id + ':24'); changed = true;
+                  toast('QI_EXP_' + key, (x.known ? x.name : 'A quest') + ' expires in ' + timeLeft(x.expMs).replace(' left', '') + (Number.isFinite(x.progress) ? ' (' + x.progress + '% done)' : ''), false, 'clock');
+                }
+              }
+            }
+            // The reward's own, separate deadline (claimMs): if autoClaim is off, stuck in a backoff/cooldown,
+            // or has already used up its retry attempts for this quest, a finished reward can otherwise expire
+            // unclaimed with no warning at all.
+            if (x.claimable && Number.isFinite(x.claimMs)) {
+              var leftC = x.claimMs - Date.now();
+              if (leftC > 0 && leftC <= 24 * 3600000) {
+                var tierC = leftC <= 3 * 3600000 ? 'c3' : 'c24', keyC = x.id + ':' + tierC;
+                if (!remMemo.has(keyC)) {
+                  remMemo.add(keyC); remMemo.add(x.id + ':c24'); changed = true;
+                  toast('QI_CLAIMEXP_' + keyC, (x.known ? x.name : 'A quest') + '’s reward can still be claimed for ' + timeLeft(x.claimMs).replace(' left', '') + ' — claim it before it expires' + (x.reward ? ' (' + x.reward + ')' : ''), true, 'clock');
+                }
+              }
+            }
           });
           if (changed) ctx.jsonStorage.set({ reminded: Array.from(remMemo).slice(-300) }).catch(function () {});
         } catch (e) { ctx.plugin.reportError(e); }
