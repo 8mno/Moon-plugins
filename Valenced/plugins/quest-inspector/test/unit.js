@@ -97,6 +97,14 @@ test('describe: name, reward, progress, claimable, and a separate claim deadline
   const d2 = t.describe(q); assert.strictEqual(d2.progress, 100); assert.strictEqual(d2.claimable, true);
   q.userStatus.claimedAt = 'z'; assert.strictEqual(t.describe(q).status, 'claimed');
 });
+
+test('describe: a completed quest stops being claimable once its own reward deadline has passed', () => {
+  const q = { id: ID2, config: { expiresAt: new Date(Date.now() - 3600000).toISOString(), messages: { questName: 'Quest B' }, taskConfigV2: { tasks: { WATCH_VIDEO: { target: 600 } } }, rewardsConfig: { rewards: [{ orbQuantity: 700 }], rewardsExpireAt: new Date(Date.now() - 60000).toISOString() }, application: { name: 'Game' } }, userStatus: { completedAt: 'y', progress: { WATCH_VIDEO: { value: 600 } } } };
+  const d = t.describe(q);
+  assert.strictEqual(d.status, 'completed');
+  assert(d.claimMs < Date.now(), 'reward deadline is in the past');
+  assert.strictEqual(d.claimable, false, 'should not offer to claim a reward whose own deadline already passed');
+});
 test('describe copes with junk', () => {
   assert.strictEqual(t.describe(null).known, false); assert.strictEqual(t.describe(5).name, 'unknown'); assert.strictEqual(t.describe({ id: ID1 }).id, ID1);
 });

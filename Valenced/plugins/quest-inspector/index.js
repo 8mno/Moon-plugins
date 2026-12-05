@@ -99,7 +99,7 @@
     STREAM_ON_DESKTOP: 'stream', ACHIEVEMENT_IN_ACTIVITY: 'activity achievement'
   };
 
-  var PLUGIN_VERSION = '0.10.0';   // filled in from manifest.json by build.js
+  var PLUGIN_VERSION = '0.10.1';   // filled in from manifest.json by build.js
   var rowRegistered = false;  // the row in Valenced's settings list
   var lastClaimPlatform = null;
   var lastHook = {};        // last results seen from Discord's own quest hooks
@@ -651,7 +651,11 @@
       : (us.completedAt || us.completed_at) ? 'completed'
       : (Number.isFinite(out.expMs) && out.expMs <= Date.now()) ? 'expired'
       : (us.enrolledAt || us.enrolled_at) ? 'enrolled' : 'available';
-    out.claimable = out.status === 'completed' || (out.status === 'enrolled' && out.progress >= 100);
+    // The reward has its own, later deadline (claimMs); once that has passed too, claiming it would just
+    // fail, so it's not "claimable" any more - this keeps auto-claim from burning retries on it and keeps
+    // every count/badge/button built on claimable from showing it as something still worth doing.
+    var claimWindowOpen = !(Number.isFinite(out.claimMs) && out.claimMs <= Date.now());
+    out.claimable = claimWindowOpen && (out.status === 'completed' || (out.status === 'enrolled' && out.progress >= 100));
     out.known = isObj(cfg.messages);
     out.platforms = isObj(rc) && Number.isInteger(rc.platforms) ? rc.platforms : null;
     // a stub with no details has no expiry, so guess from the age of its id: quests last weeks, not months
