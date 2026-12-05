@@ -21,6 +21,10 @@ const checks = [
   ['accepts hidden quests with location 12', /\/enroll \{"location":12,"metadata_sealed":"M1","traffic_metadata_sealed":"S1"\}|\/enroll \{"location":12/],
   ['claims a finished quest exactly once', (o) => (o.match(/toast QI_CLAIM_11111/g) || []).length === 1],
   ['a background auto-claim also asks Discord\'s own store to reload, not just ours', (o) => /fetchCurrent/.test(o)],
+  // Three separate things each nudge Discord's own fetchCurrentQuests() in this run: plugin startup itself,
+  // a newly-noticed quest, and a successful background auto-claim. Startup used to only do our own GET, which
+  // meant a cold start that never visited Discord's native Quests screen left its own store never refreshed.
+  ['startup nudges Discord\'s own store too, not just our own quest list GET', (o) => (o.match(/fetchCurrent/g) || []).length >= 3],
   ['a newly-noticed quest nudges Discord\'s own store even with "alert me about new quests" off', () => !/toast QI_NEW/.test(outNoAlert) && /fetchCurrent/.test(outNoAlert)],
   ['shows the finished quest as ready to claim', /ready to claim/],
   ['warns before a finished quest\'s reward (a separate, later deadline) expires unclaimed', (o) => /toast QI_CLAIMEXP_\d+:c3/.test(o)],

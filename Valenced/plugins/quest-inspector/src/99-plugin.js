@@ -189,7 +189,11 @@
         loadSnapshot(cs.snapshot);
         loadRegions(false);
         if (cs.detectIp) detectCountry(true);
-        if (!(snapshotAt && Date.now() - snapshotAt < SNAPSHOT_FRESH)) fetchSelf(true);
+        // Nudge Discord's own fetchCurrentQuests() here too, not just our own GET - the same combo
+        // reloadQuests(true) already uses everywhere else. Without this, a cold start that never visits
+        // Discord's native Quests screen can leave whatever that screen's own load path sets up undone,
+        // and the plugin depends on the user opening that screen by hand before quests show up at all.
+        if (!(snapshotAt && Date.now() - snapshotAt < SNAPSHOT_FRESH)) reloadQuests(true).catch(function () {});
         probeNextAt = Date.now() + 60000;   // no live-check burst while the app is still starting
         // one pass every 8 s; each step decides for itself whether it is due, so most passes send nothing
         function tickOnce() {
