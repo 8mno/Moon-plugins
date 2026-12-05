@@ -34,6 +34,9 @@ test('inferRegion intersects include lists and drops excludes', () => {
   t.setRegions({ [ID1]: { g: false, i: ['US', 'IQ', 'DE'], e: [], a: false, r: '' }, [ID2]: { g: false, i: ['IQ', 'DE', 'FR'], e: ['DE'], a: false, r: '' } });
   const r = t.inferRegion([{ id: ID1, hidden: false, status: 'available' }, { id: ID2, hidden: false, status: 'available' }]);
   assert.deepStrictEqual(r.codes, ['IQ']);
+  // ID2 carries both an include and an exclude list - it must still only count once towards "n",
+  // not twice, or the "guessed from N region-limited quests" count shown in the UI is inflated.
+  assert.strictEqual(r.n, 2);
 });
 test('inferRegion ignores hidden or non-available quests and answers unknown on conflict', () => {
   t.setRegions({ [ID1]: { g: false, i: ['US'], e: [], a: false, r: '' }, [ID2]: { g: false, i: ['IQ'], e: [], a: false, r: '' } });
@@ -55,6 +58,17 @@ test('access uses learned countries when the list says nothing', () => {
   t.setRegions({}); t.setLearned({ [ID1]: { y: ['IQ'], n: ['US'] } });
   t.setUser(['IQ']); assert.strictEqual(t.access(ID1), 'yes');
   t.setUser(['US']); assert.strictEqual(t.access(ID1), 'no');
+});
+test('access: a real server answer overrides a stale region-list entry that says the opposite', () => {
+  // the list says this quest is US-only (so IQ should read "no" going purely by the list)...
+  t.setRegions({ [ID1]: { g: false, i: ['US'], e: [], a: false, r: '' } });
+  // ...but Discord itself has actually accepted it from IQ before (the list just hasn't caught up yet)
+  t.setLearned({ [ID1]: { y: ['IQ'], n: [] } });
+  t.setUser(['IQ']); assert.strictEqual(t.access(ID1), 'yes', 'a confirmed real answer should win over a stale list entry');
+  // and the reverse: the list says global/unrestricted, but Discord has actually refused it from this country
+  t.setRegions({ [ID2]: { g: false, i: [], e: [], a: false, r: '' } });
+  t.setLearned({ [ID2]: { y: [], n: ['IQ'] } });
+  t.setUser(['IQ']); assert.strictEqual(t.access(ID2), 'no');
 });
 test('rateLimited ignores non-429 and honours retry_after', () => {
   t.reset();

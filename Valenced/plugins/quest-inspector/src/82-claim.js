@@ -68,7 +68,10 @@
         }
         if (i < todo.length - 1) await sleep(2000);
       }
-      if (any) await reloadQuests();
+      // Ask Discord's own store to reload too, not just ours - otherwise its native Quests screen (and
+      // anything else backed by that store, like its own quest counter) stays stuck showing the claim as
+      // still pending until the user happens to open that screen by hand.
+      if (any) await reloadQuests(true);
     } finally { claiming = false; }
   }
   async function claimList(list, setMsg) {
@@ -135,7 +138,9 @@
         }
         if (i < todo.length - 1) await sleep(c.acceptDelay);
       }
-      if (any) await reloadQuests();
+      // Same reasoning as autoClaim(): without this, Discord's own native list (and anything it drives,
+      // like its own quest counter) only catches up once the user opens its Quests screen by hand.
+      if (any) await reloadQuests(true);
     } finally { autoAccepting = false; }
   }
   async function acceptList(list, setMsg) {

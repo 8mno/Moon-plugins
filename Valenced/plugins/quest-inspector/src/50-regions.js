@@ -115,13 +115,16 @@
       if (x.hidden || x.status !== 'available') return;
       var r = regionFor(x.id);
       if (!r || r.g) return;
+      var counted = false;
       if (r.i.length) {
         var inc = {}; r.i.forEach(function (c) { inc[c] = 1; });
         cand = cand ? cand.filter(function (c) { return inc[c]; }) : r.i.slice();
-        n++;
+        counted = true;
       }
       r.e.forEach(function (c) { banned[c] = 1; });
-      if (r.e.length) n++;
+      if (r.e.length) counted = true;
+      // count each contributing quest once, even when it carries both an include and an exclude list
+      if (counted) n++;
     });
     if (cand) cand = cand.filter(function (c) { return !banned[c]; });
     // an empty answer means the lists disagree (old list, or a VPN switched mid-way): say "unknown"
@@ -130,7 +133,10 @@
   // 'yes' | 'no' | 'maybe' | 'unknown': would Discord show this quest to the country you are in now?
   function access(id) {
     var r = regionFor(id), me = userRegion.codes, L = own(learnedMap, id);
-    if (L && me.length && (!r || (!r.g && !r.i.length && !r.e.length))) {
+    // "learned" comes from Discord's own real answer to an actual accept/probe from this country, which
+    // outranks the community region list - that file is static and can simply be stale (a quest's regions
+    // can change after it was last updated), so a real server answer wins even when the list disagrees.
+    if (L && me.length) {
       if (L.y.some(function (c) { return me.indexOf(c) >= 0; })) return 'yes';
       if (L.n.some(function (c) { return me.indexOf(c) >= 0; })) return 'no';
     }
@@ -158,7 +164,11 @@
     if (r.e.length) parts.push('not ' + flags(r.e, long ? 99 : 6, long || r.e.length <= 2));
     if (!parts.length) parts.push('\uD83D\uDD12 region-limited');
     var a = access(id);
-    return parts.join(' \u00b7 ') + (a === 'yes' ? ' \u00b7 \u2705 your region' : a === 'no' ? ' \u00b7 \uD83D\uDEAB not your region' : '') + age;
+    // Discord's own real answer can override this (possibly stale) list entry - say so, instead of just
+    // showing "your region"/"not your region" with no hint that it came from a different source than the list.
+    var L = own(learnedMap, id), override = '';
+    if (L && (a === 'yes' ? L.y : a === 'no' ? L.n : []).some(function (c) { return userRegion.codes.indexOf(c) >= 0; })) override = ' (confirmed by Discord itself)';
+    return parts.join(' \u00b7 ') + (a === 'yes' ? ' \u00b7 \u2705 your region' + override : a === 'no' ? ' \u00b7 \uD83D\uDEAB not your region' + override : '') + age;
   }
   function regionHay(id) {
     var r = regionFor(id);
