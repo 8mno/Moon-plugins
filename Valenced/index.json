@@ -152,6 +152,19 @@
             }
           }
         },
+        "0.10.5": {
+          "url": "https://8mno.github.io/Moon-plugins/Valenced/pool/moon.quest-inspector@0.10.5.zip",
+          "sha256": "54554dd518c2e15b32306dc141dfa59b186ff56cced0e38056968a4c77fc5cf3",
+          "size": 41725,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        },
         "0.2.0": {
           "url": "https://8mno.github.io/Moon-plugins/Valenced/pool/moon.quest-inspector@0.2.0.zip",
           "sha256": "654a12bd6dc5e8cc2550334c102afe31d9963a4c56c527121fa0b6a77ed3f7ea",
@@ -583,7 +596,7 @@
         }
       },
       "channels": {
-        "latest": "0.10.4"
+        "latest": "0.10.5"
       }
     }
   }
