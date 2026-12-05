@@ -50,10 +50,18 @@
     if (sealed.trafficMetadataSealed) body0.traffic_metadata_sealed = sealed.trafficMetadataSealed;
     viaPlugin++;
     tally();
-    try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }), 20000, 'Accept request'); }
-    finally { viaPlugin--; }
-    if (isObj(res) && (res.ok === false || (typeof res.status === 'number' && res.status >= 400))) throw res;
-    var body = isObj(res) && isObj(res.body) ? res.body : res;
-    if (!isObj(body) || !(body.enrolled_at || body.enrolledAt)) throw new Error('Server reply had no enrolled_at, so this was not confirmed.');
-    learn(x.id, true);
+    try {
+      try { res = await withTimeout(http.post({ url: '/quests/' + encodeURIComponent(x.id) + '/enroll', body: body0, retries: 0 }), 20000, 'Accept request'); }
+      finally { viaPlugin--; }
+      if (isObj(res) && (res.ok === false || (typeof res.status === 'number' && res.status >= 400))) throw res;
+      var body = isObj(res) && isObj(res.body) ? res.body : res;
+      if (!isObj(body) || !(body.enrolled_at || body.enrolledAt)) throw new Error('Server reply had no enrolled_at, so this was not confirmed.');
+      learn(x.id, true);
+    } catch (e) {
+      // claimOneReal already does this for claims; accepts need the same thing, or a 429 here (whether the
+      // request itself rejects, or resolves with a 4xx status) never gets recorded, and the backoff guards
+      // acceptList()/autoAccept() check before running just stay unset.
+      rateLimited(e);
+      throw e;
+    }
   }
