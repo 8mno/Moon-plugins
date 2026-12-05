@@ -111,7 +111,6 @@
         try {
           if (RN.AppState.currentState !== 'active') return;
           var c = cfgNow();
-          if (!c.alertNew) return;
           // the first pass only records what already exists, so wait until our own full list is in
           // (or two minutes have passed), or every already-hidden quest would be announced as new
           if (!c.seeded && !selfAt && Date.now() - startedAt < 120000) return;
@@ -121,14 +120,24 @@
           var fresh = quests.filter(function (x) { return !seenMemo.has(x.id); });
           if (fresh.length === 0) return;
           fresh.forEach(function (x) { seenMemo.add(x.id); });
+          // Tracking which ids are new runs regardless of the toast switch below, because the native-store
+          // kick that follows must not depend on it - "Alert me about new quests" is only about the toast.
           if (c.seeded) {
-            var shown = 0;
-            fresh.forEach(function (d) {
-              if (['expired', 'claimed', 'completed'].indexOf(d.status) >= 0) return;
-              var rl = regionLabel(d.id);
-              if (shown++ < 3) toast('QI_NEW_' + d.id, (d.hidden ? 'New hidden quest: ' : 'New quest: ') + (d.known ? d.name : 'no details yet') + (d.reward ? ' (' + d.reward + ')' : '') + (rl ? ' ' + rl : ''));
-            });
-            if (shown > 3) toast('QI_NEW_MORE', '+' + (shown - 3) + ' more new quests');
+            if (c.alertNew) {
+              var shown = 0;
+              fresh.forEach(function (d) {
+                if (['expired', 'claimed', 'completed'].indexOf(d.status) >= 0) return;
+                var rl = regionLabel(d.id);
+                if (shown++ < 3) toast('QI_NEW_' + d.id, (d.hidden ? 'New hidden quest: ' : 'New quest: ') + (d.known ? d.name : 'no details yet') + (d.reward ? ' (' + d.reward + ')' : '') + (rl ? ' ' + rl : ''));
+              });
+              if (shown > 3) toast('QI_NEW_MORE', '+' + (shown - 3) + ' more new quests');
+            }
+            // A quest id that never existed before just turned up in our own copy (fetchSelf's background
+            // poll): nudge Discord's own store too, not only ours, so its native Quests screen - and
+            // anything tied to it, like its own quest badge/counter - picks the new quest up right away
+            // instead of only once the user happens to open that screen by hand.
+            var m = enrollModule();
+            if (m) setTimeout(function () { try { Promise.resolve(m.fetchCurrentQuests()).catch(function () {}); } catch (e) {} }, 0);
           }
           ctx.jsonStorage.set({ seeded: true, seen: Array.from(seenMemo).slice(-500) }).catch(function () {});
         } catch (e) { ctx.plugin.reportError(e); }
