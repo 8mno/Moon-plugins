@@ -125,6 +125,11 @@
 
   // ---------- errors ----------
   var problemLog = [];
+  function logProblem(action, text) {
+    if (problemLog.some(function (p) { return p.action === action && p.text === text && Date.now() - p.at < 600000; })) return;
+    problemLog.unshift({ at: Date.now(), action: action, text: text });
+    if (problemLog.length > 30) problemLog.pop();
+  }
   function fail(e, action, info) {
     var text = errText(e).split('\n')[0];
     problemLog.unshift({ at: Date.now(), action: action || '', text: text });

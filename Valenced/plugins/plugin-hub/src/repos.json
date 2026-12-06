@@ -1,0 +1,14 @@
+{
+  "_help": "Add one object per repository. Required: url. Optional: name, description, source (GitHub page, used for the avatar), avatar (image link), badges (OFFICIAL, TRUSTED, DEVELOPER, POPULAR, UTILITY, PORTS, THEMES, ICONS, ...), kinds ({ \"plugin.id\": \"themes\" | \"icons\" } for repositories whose index does not mark themes or icons). Then run: node build.js",
+  "repos": [
+    {
+      "url": "https://8mno.github.io/Moon-plugins/Valenced/",
+      "name": "Moon's Plugins",
+      "description": "Moon's plugins for Valenced.",
+      "source": "https://github.com/8mno/Moon-plugins",
+      "badges": [
+        "Developer"
+      ]
+    }
+  ]
+}

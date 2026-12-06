@@ -7,7 +7,8 @@ function bundle() {
   var files = fs.readdirSync(path.join(dir, 'src')).filter(function (f) { return /\.js$/.test(f); }).sort();
   var body = files.map(function (f) { return fs.readFileSync(path.join(dir, 'src', f), 'utf8'); }).join('');
   var version = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).version;
-  body = body.replace('__VERSION__', version);
+  var repos = JSON.parse(fs.readFileSync((process.env.PH_REPOS || path.join(dir, 'src', 'repos.json')), 'utf8'));
+  body = body.replace('__VERSION__', version).replace('__REPOS_JSON__', function () { return JSON.stringify(repos); });
   return '(function (exports) {\n  var V = valenced;\n\n' + body + '  return exports;\n})({});\n';
 }
 if (require.main === module) {

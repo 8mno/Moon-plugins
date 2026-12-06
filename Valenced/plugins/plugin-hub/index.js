@@ -1,11 +1,17 @@
 (function (exports) {
   var V = valenced;
 
-  // ==================== EDIT HERE: where the list of known repositories comes from ====================
-  // A JSON file shaped like { "repos": [ { "url": "...", "name": "...", "badges": ["Official"], "kinds": { "id": "themes" } } ] }.
-  // It is only used to suggest repositories. Leave it empty to turn it off. The plugin works without it.
-  var CATALOG_URL = 'https://8mno.github.io/Moon-plugins/Valenced/catalog.json';
+  // ==================== EDIT HERE: the plugin's own details, shown on the info page ====================
+  var AUTHOR_NAME = 'Moon';
+  var AUTHOR_URL = 'https://github.com/8mno';
+  var SOURCE_URL = 'https://github.com/8mno/Moon-plugins/tree/main/Valenced/plugins/plugin-hub';
+  var SUBMIT_URL = 'https://github.com/8mno/Moon-plugins/issues/new';
+  // Optional: an online list shaped like src/repos.json, merged with the built-in one. Leave empty to turn it off.
+  var CATALOG_URL = '';
   // =====================================================================================================
+
+  // The repositories offered to everyone, written in src/repos.json and put here by build.js.
+  var BUNDLED_REPOS = {"_help":"Add one object per repository. Required: url. Optional: name, description, source (GitHub page, used for the avatar), avatar (image link), badges (OFFICIAL, TRUSTED, DEVELOPER, POPULAR, UTILITY, PORTS, THEMES, ICONS, ...), kinds ({ \"plugin.id\": \"themes\" | \"icons\" } for repositories whose index does not mark themes or icons). Then run: node build.js","repos":[{"url":"https://8mno.github.io/Moon-plugins/Valenced/","name":"Moon's Plugins","description":"Moon's plugins for Valenced.","source":"https://github.com/8mno/Moon-plugins","badges":["Developer"]}]};
 
   // Valenced evaluates this script before Discord's modules are ready (preInit), so nothing from the
   // valenced API is read while this file loads: every API object is resolved on first use.
@@ -17,7 +23,7 @@
   var Design = lazy(function () { return V.discord.design.Design; });
   function h() { return React.createElement.apply(null, arguments); }
 
-  var PLUGIN_VERSION = '0.1.0';
+  var PLUGIN_VERSION = '0.1.1';
   var SELF_ID = 'moon.plugin-hub';
   var BUILT_IN_URL = 'https://community.valenced.app/index.json';
 
@@ -30,21 +36,20 @@
     compact: false,
     scanBeforeInstall: true,   // scan every plugin from a repository that is not built in, before it is installed
     warnDuplicates: true,      // say when the same plugin exists in more than one repository
-    sort: 'updated',        // updated | new | name | size | repo
-    filter: 'all',          // all | notInstalled | installed | updates | favorites | recent
-    kind: 'all',            // all | plugins | themes | icons
+    sort: 'default',        // default | name | updated | new | installed
+    kind: 'plugins',        // plugins | themes | icons
+    noticeHidden: false,
     seenUpdates: [],        // "id@version" already announced
     seenNew: [],            // "repoUrl|id" already announced
     seeded: false,
     intro: false,
     useCatalog: true
   };
-  var SORTS = ['updated', 'new', 'name', 'size', 'repo'];
-  var FILTERS = ['all', 'notInstalled', 'installed', 'updates', 'favorites', 'recent'];
-  var KINDS = ['all', 'plugins', 'themes', 'icons'];
+  var SORTS = ['default', 'name', 'updated', 'new', 'installed'];
+  var KINDS = ['plugins', 'themes', 'icons'];
+  var KIND_LABEL = { plugins: 'Plugins', themes: 'Themes', icons: 'Icons' };
   var ALERT_MODES = ['all', 'new', 'updates', 'off'];
-  var SORT_LABEL = { updated: 'recently updated', 'new': 'newly added', name: 'name', size: 'smallest first', repo: 'repository', relevance: 'best match' };
-  var FILTER_LABEL = { all: 'everything', notInstalled: 'not installed', installed: 'installed', updates: 'has an update', favorites: 'favorites', recent: 'new or updated this week' };
+  var SORT_LABEL = { 'default': 'Default', name: 'A-Z', updated: 'Recently updated', 'new': 'Newest', installed: 'Installed first' };
   var ALERT_LABEL = { all: 'new and updated', 'new': 'new only', updates: 'updates only', off: 'off' };
   var WEEK = 7 * 86400000;
   var INDEX_MAX = 6 * 1024 * 1024;
@@ -603,7 +608,7 @@
   var active = 0;
   var MAX_PARALLEL = 3;
   var INDEX_TTL = 10 * 60 * 1000;
-  var catalogRepos = [];          // suggestions from the remote catalog + built in ones
+  var catalogRepos = [];          // the repositories offered to everyone: src/repos.json, plus the optional online list
   var catalogAt = 0;
 
   function takeSlot() {
@@ -710,16 +715,21 @@
       if (!isObj(r) || out.length >= 100 || !validRepoUrl(r.url)) return;
       var kinds = {};
       if (isObj(r.kinds)) Object.keys(r.kinds).slice(0, 200).forEach(function (id) { if (KIND_WORDS[r.kinds[id]]) kinds[id.slice(0, 100)] = KIND_WORDS[r.kinds[id]]; });
-      out.push({ url: slash(r.url.trim()), name: str(r.name, 80), badges: Array.isArray(r.badges) ? r.badges.slice(0, 4).map(function (b) { return str(b, 24); }).filter(Boolean) : [], kinds: kinds });
+      out.push({ url: slash(r.url.trim()), name: str(r.name, 80), description: str(r.description, 200), source: /^https:\/\//.test(r.source || '') ? str(r.source, 300) : '', avatar: /^https:\/\//.test(r.avatar || '') ? str(r.avatar, 300) : '', badges: Array.isArray(r.badges) ? r.badges.slice(0, 4).map(function (b) { return str(b, 24); }).filter(Boolean) : [], kinds: kinds });
     });
     return out;
   }
+  catalogRepos = cleanCatalog(BUNDLED_REPOS);
+  var bundledCount = catalogRepos.length;
   function loadCatalog(force) {
-    if (!CATALOG_URL || !cfgNow().useCatalog) { catalogRepos = []; return Promise.resolve(catalogRepos); }
+    if (!CATALOG_URL || !cfgNow().useCatalog) return Promise.resolve(catalogRepos);
     if (!force && catalogAt && Date.now() - catalogAt < 6 * 3600000) return Promise.resolve(catalogRepos);
     return withTimeout(fetch(CATALOG_URL).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }), 15000, 'Catalog').then(function (body) {
       if (body.length > 300000) throw new Error('Catalog too large');
-      catalogRepos = cleanCatalog(JSON.parse(body));
+      var online = cleanCatalog(JSON.parse(body));
+      var base = catalogRepos.slice(0, bundledCount);
+      online.forEach(function (r) { if (!base.some(function (b) { return sameRepo(b.url, r.url); })) base.push(r); });
+      catalogRepos = base;
       catalogAt = Date.now();
       return catalogRepos;
     }).catch(function () { catalogAt = Date.now() - 6 * 3600000 + 5 * 60000; return catalogRepos; });
@@ -829,6 +839,8 @@
     return j === needle.length;
   }
   var SORTERS = {
+    'default': function (a, b) { return a.name.localeCompare(b.name); },
+    installed: function (a, b) { return (b.installed ? 1 : 0) - (a.installed ? 1 : 0) || a.name.localeCompare(b.name); },
     updated: function (a, b) { return (b.changedAt || b.firstAt) - (a.changedAt || a.firstAt) || a.name.localeCompare(b.name); },
     'new': function (a, b) { return b.firstAt - a.firstAt || a.name.localeCompare(b.name); },
     name: function (a, b) { return a.name.localeCompare(b.name); },
@@ -852,7 +864,7 @@
     });
     if (tokens.length) {
       rows = rows.map(function (e) { return { e: e, s: score(e, tokens) }; }).filter(function (x) { return x.s > 0; });
-      var sorter = opts.sort && opts.sort !== 'relevance' ? SORTERS[opts.sort] : null;
+      var sorter = opts.sort && opts.sort !== 'relevance' && opts.sort !== 'default' ? SORTERS[opts.sort] : null;
       rows.sort(function (a, b) { return b.s - a.s || (sorter ? sorter(a.e, b.e) : a.e.name.localeCompare(b.e.name)); });
       return rows.map(function (x) { return x.e; });
     }
@@ -995,6 +1007,11 @@
 
   // ---------- errors ----------
   var problemLog = [];
+  function logProblem(action, text) {
+    if (problemLog.some(function (p) { return p.action === action && p.text === text && Date.now() - p.at < 600000; })) return;
+    problemLog.unshift({ at: Date.now(), action: action, text: text });
+    if (problemLog.length > 30) problemLog.pop();
+  }
   function fail(e, action, info) {
     var text = errText(e).split('\n')[0];
     problemLog.unshift({ at: Date.now(), action: action || '', text: text });
@@ -1341,8 +1358,18 @@
     add(BUILT_IN_URL);
     if (hub.state) hub.state.repos.forEach(function (r) { if (!r.internal) add(r.url); });
     (cfgNow().savedRepos || []).forEach(add);
+    catalogRepos.forEach(function (r) { add(r.url); });
     return urls;
   }
+  // the order of the main list: the repositories in repos.json as written, then the others, the built in one last
+  function orderedRepoUrls() {
+    var urls = trackedUrls(), out = [];
+    catalogRepos.forEach(function (r) { if (!isBuiltIn(r.url) && urls.some(function (u) { return sameRepo(u, r.url); })) out.push(slash(r.url)); });
+    urls.forEach(function (u) { if (!isBuiltIn(u) && !out.some(function (o) { return sameRepo(o, u); })) out.push(u); });
+    out.push(slash(BUILT_IN_URL));
+    return out;
+  }
+  function catalogInfo(url) { return catalogRepos.find(function (r) { return sameRepo(r.url, url); }) || null; }
   function kindsFor(url) {
     var found = catalogRepos.find(function (r) { return sameRepo(r.url, url); });
     return found ? found.kinds : {};
@@ -1389,13 +1416,14 @@
         var urls = trackedUrls();
         return Promise.all(urls.map(function (u) { return loadRepo(u, force, kindsFor(u)); }));
       }).then(function (recs) {
-        var c = cfgNow(), snaps = Object.assign({}, c.snaps), fresh = [], touched = false;
+        var c = cfgNow(), snaps = Object.assign({}, c.snaps), fresh = [], touched = false, watched = valencedRepoUrls().concat(c.savedRepos || []);
         recs.forEach(function (rec) {
+          if (rec.status === 'error') logProblem('load ' + hostOf(rec.url), rec.error);
           if (rec.status !== 'ok' || !rec.at) return;
           var u = updateSnaps(rec, snaps, Date.now());
           snaps[rec.url] = u.snap;
           if (u.baseline || u.fresh.length || u.updated.length) touched = true;
-          if (!u.baseline) u.fresh.forEach(function (e) { fresh.push(e); });
+          if (!u.baseline && watched.some(function (w) { return sameRepo(w, rec.url); })) u.fresh.forEach(function (e) { fresh.push(e); });
         });
         if (touched) saveCfg({ snaps: trimSnaps(snaps) });
         hub.error = '';
@@ -1435,6 +1463,99 @@
     }
     patch.seenNew = seenNew.slice(-400); patch.seenUpdates = seenUp.slice(-400);
     saveCfg(patch);
+  }
+  // ---------- building blocks for the main screen ----------
+  function asset(name) {
+    try { var f = V.assets && V.assets.getAssetIdByName; return f ? f(name) : undefined; } catch (e) { return undefined; }
+  }
+  function iconEl(names) {
+    var C = icon(names);
+    return C ? h(C) : undefined;
+  }
+  // an icon button; if the icon cannot be found it falls back to a small text button
+  function iconBtn(assetName, fallback, props) {
+    var id = asset(assetName);
+    if (id !== undefined && Design.IconButton) return h(Design.IconButton, Object.assign({ size: 'md', variant: 'secondary', icon: id }, props));
+    return h(Design.Button, Object.assign({ text: fallback, size: 'md', variant: 'secondary' }, props));
+  }
+  function ghAvatar(u) {
+    var m = /^https:\/\/github\.com\/([^/?#]+)/i.exec(u || '') || /^https:\/\/([a-z0-9-]+)\.github\.io/i.exec(u || '');
+    return m ? 'https://github.com/' + m[1] + '.png?size=96' : '';
+  }
+  var AVATAR = 40;
+  function RepoAvatar(props) {
+    var bad = React.useState(0);
+    var list = [props.avatar, ghAvatar(props.source), ghAvatar(props.url)].filter(function (u, i, a) { return u && a.indexOf(u) === i; });
+    var frame = function (child) { return h(RN.View, { style: { width: AVATAR, height: AVATAR, alignItems: 'center', justifyContent: 'center' } }, child); };
+    if (bad[0] >= list.length) {
+      return frame(h(RN.View, { style: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: '#4E5058', alignItems: 'center', justifyContent: 'center' } },
+        h(Design.Text, { variant: 'text-md/bold', style: { color: '#FFFFFF' } }, (props.name || '?').trim().charAt(0).toUpperCase())));
+    }
+    return frame(h(RN.Image, { key: list[bad[0]], source: { uri: list[bad[0]] }, style: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: '#4E5058' }, onError: function () { bad[1](function (n) { return n + 1; }); } }));
+  }
+
+  // badges: a coloured pill with a small shape, by how much the label says about trust
+  var COMMON = { fill: '#242426', border: '#64656A', text: '#FFFFFF', shape: 'circle' };
+  var RARE = { fill: '#15183B', border: '#4A53C0', text: '#FFFFFF', shape: 'triangle' };
+  var EPIC = { fill: '#25153A', border: '#E255C0', text: '#FFFFFF', shape: 'diamond' };
+  var MYTHIC = { fill: '#3D1A04', border: '#C78F66', text: '#F8C29C', shape: 'star' };
+  var WARN = { fill: '#DA373C', border: '#DA373C', text: '#FFFFFF' };
+  var PLAIN = { fill: '#FFFFFF', border: '#FFFFFF', text: '#3A3B3D' };
+  var BADGE_TONE = {
+    ports: COMMON, themes: COMMON, icons: COMMON, utility: COMMON, fonts: PLAIN,
+    popular: RARE, active: RARE, 'new': RARE, trusted: RARE, maintainer: RARE,
+    developer: EPIC, reviewed: EPIC, contributor: EPIC,
+    official: MYTHIC, verified: MYTHIC,
+    unmaintained: WARN, deprecated: WARN, caution: WARN, archived: WARN, unsafe: WARN
+  };
+  function BadgeShape(props) {
+    var gap = { marginRight: 4 }, c = props.color;
+    if (props.shape === 'circle') return h(RN.View, { style: Object.assign({ width: 7, height: 7, borderRadius: 4, backgroundColor: c }, gap) });
+    if (props.shape === 'triangle') return h(RN.View, { style: Object.assign({ width: 0, height: 0, borderLeftWidth: 4, borderRightWidth: 4, borderBottomWidth: 7, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: c }, gap) });
+    if (props.shape === 'diamond') return h(RN.View, { style: Object.assign({ width: 6, height: 6, backgroundColor: c, transform: [{ rotate: '45deg' }] }, gap) });
+    var star = asset('StarIcon');
+    return star ? h(RN.Image, { source: star, style: Object.assign({ width: 9, height: 9, tintColor: c }, gap) }) : null;
+  }
+  function Badge(props) {
+    var tone = props.tone || BADGE_TONE[String(props.label).toLowerCase()] || PLAIN;
+    return h(RN.View, { style: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, borderWidth: 1, borderColor: tone.border, backgroundColor: tone.fill, marginRight: 4, marginBottom: 3 } },
+      tone.shape ? h(BadgeShape, { shape: tone.shape, color: tone.text }) : null,
+      h(Design.Text, { variant: 'text-xs/bold', numberOfLines: 1, style: { color: tone.text, fontSize: 10, lineHeight: 13 } }, String(props.label).toUpperCase()));
+  }
+  function Badges(props) {
+    return h(RN.View, { style: { flexDirection: 'row', flexWrap: 'wrap' } }, props.labels.slice(0, 6).map(function (l) { return h(Badge, { key: l, label: l }); }));
+  }
+
+  // the four numbers under the notice
+  function StatsCard(props) {
+    var stat = function (value, label) {
+      return h(RN.View, { key: label, style: { flexDirection: 'row', alignItems: 'baseline' } },
+        h(Design.Text, { variant: 'text-md/semibold' }, String(value)), h(Design.Text, { variant: 'text-sm/medium', color: 'text-muted', style: { marginLeft: 4 } }, label));
+    };
+    return h(Design.Card, { border: 'strong', style: { paddingVertical: 8, paddingHorizontal: 12 } },
+      h(RN.View, { style: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between' } }, props.items.map(function (i) { return stat(i[0], i[1]); })));
+  }
+  function NoticeCard(props) {
+    return h(Design.Card, { border: 'strong', style: { paddingVertical: 14, paddingHorizontal: 16 } },
+      h(RN.View, { style: { flexDirection: 'row', alignItems: 'center' } },
+        h(RN.View, { style: { flex: 1 } },
+          h(Design.Text, { variant: 'heading-md/semibold' }, 'Unofficial plugins and repositories'),
+          h(Design.Text, { variant: 'text-sm/medium', color: 'text-muted', style: { marginTop: 4 } }, 'Plugins from unofficial sources run code inside this app without you noticing. Check the source first, and use them at your own risk.')),
+        h(RN.View, { style: { marginLeft: 12 } }, iconBtn('CircleInformationIcon', 'i', { size: 'sm', onPress: props.onInfo }))),
+      h(RN.View, { style: { alignSelf: 'flex-start', marginTop: 12 } }, h(Design.Button, { text: 'Don’t show again', size: 'sm', variant: 'secondary', onPress: props.onHide })));
+  }
+  function SectionTitle(props) {
+    return h(Design.Text, { key: props.key, variant: 'text-md/medium', color: 'text-muted', style: { marginTop: 4 } }, props.text);
+  }
+  function Segmented(props) {
+    // Discord's own tab control when it is there, a plain one otherwise
+    if (props.state) return h(Design.SegmentedControl, { state: props.state });
+    return h(RN.View, { style: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: 'rgba(128,128,128,0.18)' } },
+      props.items.map(function (it) {
+        var on = it.id === props.active;
+        return h(RN.Pressable, { key: it.id, onPress: function () { props.onPick(it.id); }, style: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 8, backgroundColor: on ? 'rgba(128,128,128,0.35)' : 'transparent' } },
+          h(Design.Text, { variant: 'text-md/semibold', color: on ? undefined : 'text-muted' }, it.label));
+      }));
   }
   // ---------- the screen ----------
   function cycle(list, cur) { return list[(list.indexOf(cur) + 1) % list.length]; }
@@ -1497,8 +1618,22 @@
     }, []);
 
     var nav = navS[0], cur = nav[nav.length - 1];
-    function go(page, params) { navS[1](nav.concat([Object.assign({ page: page }, params || {})])); qS[1](''); selS[1]({}); selModeS[1](false); limitS[1](PAGE_SIZE); setMsg(''); }
-    function back() { if (nav.length > 1) { navS[1](nav.slice(0, -1)); qS[1](''); selS[1]({}); selModeS[1](false); limitS[1](PAGE_SIZE); setMsg(''); } }
+    function resetView() { qS[1](''); selS[1]({}); selModeS[1](false); limitS[1](PAGE_SIZE); setMsg(''); }
+    function go(page, params) { navS[1](function (n) { return n.concat([Object.assign({ page: page }, params || {})]); }); resetView(); }
+    function back() { navS[1](function (n) { return n.length > 1 ? n.slice(0, -1) : n; }); resetView(); }
+    var navigation = props && props.navigation;
+    React.useEffect(function () {
+      if (!navigation || !navigation.setOptions) return undefined;
+      try { navigation.setOptions({ headerRight: function () { return iconBtn('SettingsIcon', '\u2699', { variant: 'tertiary', accessibilityLabel: 'Settings', onPress: function () { go('settings'); } }); } }); } catch (e) {}
+      return function () { try { navigation.setOptions({ headerRight: undefined }); } catch (e) {} };
+    }, []);
+    var winWidth = 0;
+    try { winWidth = RN.Dimensions.get('window').width; } catch (e) {}
+    // Discord's own tab control, when this version has it
+    var segState = Design.useSegmentedControlState ? Design.useSegmentedControlState({
+      items: KINDS.map(function (k) { return { id: k, label: KIND_LABEL[k], page: null }; }), pageWidth: winWidth, defaultIndex: Math.max(0, KINDS.indexOf(c.kind)),
+      onSetActiveIndex: function (i) { set({ kind: KINDS[i] }); }, onPageChange: function (i) { set({ kind: KINDS[i] }); }
+    }) : null;
     function backRow() { return nav.length > 1 ? row('← Back', null, back) : null; }
     function runBusy(label, fn) {
       if (busyS[0]) { setMsg('Please wait, ' + busyS[0] + ' is still running.'); return Promise.resolve(); }
@@ -1506,7 +1641,7 @@
       return Promise.resolve().then(fn).catch(function (e) { fail(e, label.toLowerCase()); }).then(function () { busyS[1](''); setMsg(''); return refreshAll(false); });
     }
     function howTo() {
-      popup('How Plugin Hub works', 'Discover shows plugins, themes and icon packs from every repository you added, with search, sorting and filters.\n\nOpen any plugin to install it, update it, pin its version or scan it. Before installing from a repository that is not built in, the plugin is downloaded, checked against the hash in the index and scanned.\n\nA scan is a basic check. A clean result does not prove a plugin is safe.');
+      popup('How Plugin Hub works', 'The main screen lists repositories with their plugins, themes and icon packs. Add a repository with one tap, then open it to install from it. Search looks through repositories and plugins at once.\n\nOpen any plugin to install it, update it, pin its version or scan it. Before installing from a repository that is not built in, the plugin is downloaded, checked against the hash in the index and scanned.\n\nA scan is a basic check. A clean result does not prove a plugin is safe.');
     }
     function toggleFav(e) {
       var f = Object.assign({}, c.favorites);
@@ -1570,65 +1705,131 @@
     }
 
     // ----- pages -----
+    var kindCounts = {};
+    all.forEach(function (e) { var k = e.repo + '|' + e.kind; kindCounts[k] = (kindCounts[k] || 0) + 1; });
+    function kindCount(url, kind) { return kindCounts[slash(url) + '|' + kind] || 0; }
+    function sortMenu() {
+      if (!Design.ContextMenu) return iconBtn('FiltersHorizontalIcon', 'Sort', { onPress: function () { set({ sort: cycle(SORTS, c.sort) }); } });
+      return h(Design.ContextMenu, { title: 'Sort by', items: [SORTS.map(function (k) { return { label: SORT_LABEL[k], IconComponent: k === c.sort ? function () { return iconEl(['CheckmarkLargeIcon', 'CheckIcon']); } : undefined, action: function () { set({ sort: k }); limitS[1](PAGE_SIZE); } }; })] },
+        function (p) { return iconBtn('FiltersHorizontalIcon', 'Sort', Object.assign({}, p, { variant: c.sort !== 'default' ? 'primary' : 'secondary' })); });
+    }
+    // search box with refresh, info and sort next to it
+    function controls(placeholder) {
+      var TI = V.components.SearchInput || Design.TextInput || RN.TextInput;
+      return h(RN.View, { key: 'controls', style: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 } },
+        h(RN.View, { style: { flex: 1 } }, h(TI, { value: qS[0], placeholder: placeholder, isClearable: true, onChange: function (x) { qS[1](typeof x === 'string' ? x : ((x && x.nativeEvent && x.nativeEvent.text) || '')); limitS[1](PAGE_SIZE); }, onChangeText: function (x) { qS[1](String(x || '')); limitS[1](PAGE_SIZE); }, autoCapitalize: 'none', autoCorrect: false })),
+        h(RN.View, { style: { marginLeft: 8 } }, iconBtn('RetryIcon', '↻', { loading: !!hub.job, disabled: !!hub.job, onPress: function () { refreshAll(true); } })),
+        h(RN.View, { style: { marginLeft: 8 } }, iconBtn('CircleInformationIcon', 'i', { onPress: function () { go('about'); } })),
+        h(RN.View, { style: { marginLeft: 8 } }, sortMenu()));
+    }
+    function repoStamp(url, field) {
+      var m = 0;
+      all.forEach(function (e) { if (e.repo === slash(url) && e[field] > m) m = e[field]; });
+      return m;
+    }
+    function repoRow(url, kind) {
+      var rec = repoStore.get(slash(url)), cat = catalogInfo(url), inV = isBuiltIn(url) || valencedRepoUrls().some(function (a) { return sameRepo(a, url); });
+      var failed = rec && rec.status === 'error';
+      var total = kind ? kindCount(url, kind) : (rec ? rec.entries.length : 0);
+      var desc = '';
+      if (failed) desc = 'Couldn’t refresh (' + rec.error + ')' + (rec.entries.length ? '. Showing the copy from ' + ago(rec.at) : '');
+      else if (rec) desc = rec.description || (cat && cat.description) || '';
+      else desc = 'Loading…';
+      var labels = (cat ? cat.badges : []).slice();
+      ['themes', 'icons'].forEach(function (k) { if (kindCount(url, k) > 0 && !labels.some(function (l) { return l.toLowerCase() === k; })) labels.push(k.charAt(0).toUpperCase() + k.slice(1)); });
+      var name = repoName(url);
+      var trailing = failed ? h(Design.Button, { text: 'Retry', size: 'sm', variant: 'secondary', onPress: function () { loadRepo(url, true, kindsFor(url)).then(bump); } })
+        : rec ? h(RN.View, { style: { flexDirection: 'row', alignItems: 'center' } },
+          !inV && h(RN.View, { style: { marginRight: 10 } }, h(Design.Button, { text: 'Add', size: 'sm', variant: 'primary', onPress: function () { addRepoToValenced(url).then(function (ok) { if (ok) refreshAll(true); }); } })),
+          h(RN.View, { style: { alignItems: 'flex-end', flexShrink: 0 } }, h(Design.Text, { variant: 'text-md/semibold' }, String(total)), h(Design.Text, { variant: 'text-xs/medium', color: 'text-muted' }, kind ? KIND_LABEL[kind] : 'listed'))) : undefined;
+      var details = labels.length ? h(RN.View, null, desc ? h(Design.Text, { variant: 'text-sm/medium', color: 'text-muted', numberOfLines: 3 }, desc) : null, h(RN.View, { style: { marginTop: desc ? 6 : 2 } }, h(Badges, { labels: labels }))) : desc || undefined;
+      return h(RN.Pressable, { key: url, onPress: function () { go('repo', { url: url }); } },
+        h(Design.TableRow, {
+          icon: h(RepoAvatar, { name: name, url: url, source: cat && cat.source, avatar: cat && cat.avatar }),
+          label: inV ? h(Design.Text, { variant: 'text-md/semibold', numberOfLines: 1, style: { color: '#4ADE80' } }, name) : name,
+          subLabel: details, labelLineClamp: 1, subLabelLineClamp: 3, trailing: trailing, arrow: true
+        }));
+    }
+    function orderedForTab(kind) {
+      var urls = orderedRepoUrls().filter(function (u) { var r = repoStore.get(slash(u)); return !r || r.status === 'error' || kindCount(u, kind) > 0; });
+      var builtIn = urls.filter(isBuiltIn), rest = urls.filter(function (u) { return !isBuiltIn(u); });
+      if (c.sort === 'name') rest.sort(function (a, b) { return repoName(a).localeCompare(repoName(b)); });
+      else if (c.sort === 'updated') rest.sort(function (a, b) { return repoStamp(b, 'changedAt') - repoStamp(a, 'changedAt'); });
+      else if (c.sort === 'new') rest.sort(function (a, b) { return repoStamp(b, 'firstAt') - repoStamp(a, 'firstAt'); });
+      else if (c.sort === 'installed') rest.sort(function (a, b) { return all.filter(function (e) { return e.repo === slash(b) && e.installed; }).length - all.filter(function (e) { return e.repo === slash(a) && e.installed; }).length; });
+      return rest.concat(builtIn);
+    }
     function homePage() {
-      var recent = all.filter(function (e) { return e.isNew || e.isRecent; }).sort(SORTERS.updated).slice(0, 5);
-      var failed = trackedUrls().filter(function (u) { var r = repoStore.get(slash(u)); return r && r.status === 'error'; });
+      if (qS[0]) return searchPage();
+      var repos = orderedForTab(c.kind);
+      var loadingN = trackedUrls().filter(function (u) { return !repoStore.get(slash(u)); }).length;
       return [
-        statusRow() && h(Design.TableRowGroup, { key: 's', title: 'Status' }, statusRow()),
-        h(Design.TableRowGroup, { key: 'menu', title: 'Plugin Hub' },
-          row('Discover', n.plugins + ' plugins, ' + n.themes + ' themes, ' + n.icons + ' icon packs', function () { go('discover'); }),
-          row('Repositories (' + n.repos + ')', 'Browse a repository, add one, or scan it', function () { go('repos'); }),
-          row('Installed (' + n.installed + ')', 'Enable, disable, remove, pin versions', function () { go('installed'); }),
-          row('Updates' + (n.updates ? ' (' + n.updates + ')' : ''), n.updates ? 'Review what each update changes' : 'Everything is up to date', function () { go('updates'); }),
-          row('Favorites (' + n.favorites + ')', null, function () { set({ filter: 'favorites' }); go('discover'); }),
-          row('Settings', 'Alerts, scanning, display', function () { go('settings'); })),
-        !!failed.length && h(Design.TableRowGroup, { key: 'fail', title: 'Repositories that did not load' },
-          failed.map(function (u) { return row(repoName(u), repoStore.get(slash(u)).error, function () { go('repo', { url: u }); }); })),
-        !!recent.length && h(Design.TableRowGroup, { key: 'recent', title: 'New and updated this week' }, recent.map(function (e) { return entryRow(e, false); })),
-        h(Design.TableRowGroup, { key: 'info', title: 'About' },
-          row(hub.job ? 'Refreshing…' : 'Refresh now', hub.refreshedAt ? 'Last refreshed ' + ago(hub.refreshedAt) + (hub.error ? '. Problem: ' + hub.error : '') : (hub.error || 'Loading repositories'), function () { setMsg('Refreshing…'); refreshAll(true).then(function () { setMsg(''); }); }),
-          row('How it works', null, howTo))
-      ];
-    }
-    function discoverPage() {
-      var sortLabel = qS[0] && c.sort === 'updated' ? 'best match' : SORT_LABEL[c.sort];
-      var list = selectEntries(all, { q: qS[0], filter: c.filter, kind: c.kind, repo: cur.repo || 'all', sort: qS[0] && c.sort === 'updated' ? 'relevance' : c.sort });
-      return [
-        h(Design.TableRowGroup, { key: 'top', title: 'Discover' }, backRow(), searchBox(),
-          row('Show: ' + FILTER_LABEL[c.filter], 'Tap to change. Next: ' + FILTER_LABEL[cycle(FILTERS, c.filter)], function () { set({ filter: cycle(FILTERS, c.filter) }); limitS[1](PAGE_SIZE); }),
-          row('Type: ' + (c.kind === 'all' ? 'plugins, themes and icons' : KIND_NAME[c.kind]), 'Tap to change', function () { set({ kind: cycle(KINDS, c.kind) }); limitS[1](PAGE_SIZE); }),
-          row('Sort: ' + sortLabel, 'Tap to change. Next: ' + SORT_LABEL[cycle(SORTS, c.sort)], function () { set({ sort: cycle(SORTS, c.sort) }); }),
-          statusRow()),
-        listGroup('Results', list, { selectable: true, empty: 'Nothing matches this view' })
-      ];
-    }
-    function reposPage() {
-      var urls = trackedUrls(), added = valencedRepoUrls();
-      var suggestions = catalogRepos.filter(function (r) { return !urls.some(function (u) { return sameRepo(u, r.url); }); });
-      return [
-        h(Design.TableRowGroup, { key: 'top', title: 'Repositories (' + urls.length + ')' }, backRow(),
-          urls.map(function (u) {
-            var rec = repoStore.get(slash(u)), inV = isBuiltIn(u) || added.some(function (a) { return sameRepo(a, u); });
-            var cat = catalogRepos.find(function (r) { return sameRepo(r.url, u); });
-            return row((rec && rec.status === 'error' ? '❌ ' : inV ? '✅ ' : '📌 ') + repoName(u),
-              [rec ? (rec.status === 'error' ? rec.error : plural(rec.entries.length, 'item')) : 'loading', inV ? 'added to Valenced' : 'saved only'].concat(cat ? cat.badges : []).join(' · '), function () { go('repo', { url: u }); });
-          })),
-        h(Design.TableRowGroup, { key: 'add', title: 'Add a repository' },
+        controls('Search plugins and repositories'),
+        h(Segmented, { key: 'tabs', state: segState, items: KINDS.map(function (k) { return { id: k, label: KIND_LABEL[k] }; }), active: c.kind, onPick: function (k) { set({ kind: k }); } }),
+        !c.noticeHidden && h(NoticeCard, { key: 'notice', onInfo: function () { popup('Unofficial sources', UNOFFICIAL); }, onHide: function () { confirm('Hide this warning?', 'It will not be shown again.', 'Hide').then(function (ok) { if (ok) set({ noticeHidden: true }); }); } }),
+        h(StatsCard, { key: 'stats', items: [[n.repos, n.repos === 1 ? 'Repository' : 'Repositories'], [n.plugins, 'Plugins'], [n.themes, 'Themes'], [n.icons, 'Icons']] }),
+        loadingN > 0 && h(Design.Text, { key: 'loading', variant: 'text-xs/medium', color: 'text-muted' }, 'Loading ' + loadingN + ' more…'),
+        statusRow() && h(Design.TableRowGroup, { key: 's' }, statusRow()),
+        h(Design.TableRowGroup, { key: 'mine' },
+          h(Design.TableRow, { label: 'Recently updated', subLabel: n.recent + ' updated', icon: iconEl(['BellIcon', 'NotificationBellIcon']), arrow: true, onPress: function () { go('list', { title: 'Recently updated', filter: 'recent' }); } }),
+          h(Design.TableRow, { label: 'Updates' + (n.updates ? ' (' + n.updates + ')' : ''), subLabel: n.updates ? 'Review what each update changes' : 'Everything is up to date', icon: iconEl(['DownloadIcon']), arrow: true, onPress: function () { go('updates'); } }),
+          h(Design.TableRow, { label: 'Installed (' + n.installed + ')', subLabel: 'Enable, disable, remove, pin versions', icon: iconEl(['PuzzlePieceIcon']), arrow: true, onPress: function () { go('installed'); } }),
+          h(Design.TableRow, { label: 'Favorites (' + n.favorites + ')', icon: iconEl(['StarIcon']), arrow: true, onPress: function () { go('list', { title: 'Favorites', filter: 'favorites' }); } })),
+        h(SectionTitle, { key: 'rt', text: 'Repositories' }),
+        h(Design.TableRowGroup, { key: 'repos' }, repos.length === 0 ? row(hub.job ? 'Loading repositories…' : 'No repositories with ' + KIND_LABEL[c.kind].toLowerCase() + ' yet') : repos.map(function (u) { return repoRow(u, c.kind); })),
+        h(SectionTitle, { key: 'at', text: 'Add your own' }),
+        h(Design.TableRowGroup, { key: 'add' },
           h((V.components.SearchInput || Design.TextInput || RN.TextInput), { value: addS[0], placeholder: 'https://name.github.io/repo/', onChange: function (x) { addS[1](typeof x === 'string' ? x : ((x && x.nativeEvent && x.nativeEvent.text) || '')); }, onChangeText: function (x) { addS[1](String(x || '')); }, autoCapitalize: 'none', autoCorrect: false }),
           row('Look up this address', 'Loads it so you can see what it has before adding it', function () {
             var u = addS[0].trim();
             if (!validRepoUrl(u)) { setMsg('Enter a full https:// address.'); return; }
-            runBusy('Loading repository', function () { return loadRepo(u, true, {}).then(function (rec) { if (rec.status !== 'ok') throw new Error(rec.error || 'Could not load it'); var s = (cfgNow().savedRepos || []).filter(function (x) { return !sameRepo(x, u); }).concat([slash(u)]); saveCfg({ savedRepos: s.slice(-40) }); addS[1](''); go('repo', { url: slash(u) }); }); });
-          }),
-          statusRow()),
-        !!suggestions.length && h(Design.TableRowGroup, { key: 'sug', title: 'Suggested' }, suggestions.map(function (r) { return row(r.name || hostOf(r.url), r.badges.join(' · ') || hostOf(r.url), function () { runBusy('Loading repository', function () { return loadRepo(r.url, false, r.kinds).then(function () { go('repo', { url: r.url }); }); }); }); }))
+            runBusy('Loading repository', function () { return loadRepo(u, true, {}).then(function (rec) { if (rec.status !== 'ok') throw new Error(rec.error || 'Could not load it'); var sv = (cfgNow().savedRepos || []).filter(function (x) { return !sameRepo(x, u); }).concat([slash(u)]); saveCfg({ savedRepos: sv.slice(-40) }); addS[1](''); go('repo', { url: slash(u) }); }); });
+          })),
+        h(SectionTitle, { key: 'dt', text: 'Diagnostics' }),
+        h(Design.TableRowGroup, { key: 'diag' },
+          h(Design.TableRow, { label: 'Recent problems (' + problemLog.length + ')', subLabel: 'Copy them to share when something breaks', arrow: true, onPress: function () { copyText(problemLog.length ? problemLog.map(function (p) { return new Date(p.at).toISOString() + ' ' + p.action + ': ' + p.text; }).join('\n') : 'No problems', setMsg); } }))
+      ];
+    }
+    function searchPage() {
+      var tokens = qS[0].toLowerCase().split(/\s+/).filter(Boolean);
+      var matchRepos = orderedRepoUrls().filter(function (u) {
+        var cat = catalogInfo(u), hay = (repoName(u) + ' ' + hostOf(u) + ' ' + (cat ? cat.description + ' ' + cat.badges.join(' ') : '')).toLowerCase();
+        return tokens.every(function (t) { return hay.indexOf(t) >= 0; });
+      });
+      var list = selectEntries(all, { q: qS[0], filter: 'all', kind: 'all', repo: 'all', sort: c.sort === 'default' ? 'relevance' : c.sort });
+      return [controls('Search plugins and repositories')].concat(
+        matchRepos.length ? [h(SectionTitle, { key: 'rt', text: 'Repositories (' + matchRepos.length + ')' }), h(Design.TableRowGroup, { key: 'repos' }, matchRepos.slice(0, 8).map(function (u) { return repoRow(u, null); }))] : [],
+        listGroup('Plugins', list, { selectable: true, empty: 'Nothing matches' }));
+    }
+    function listPage() {
+      var list = selectEntries(all, { q: qS[0], filter: cur.filter, kind: 'all', repo: 'all', sort: qS[0] && c.sort === 'default' ? 'relevance' : c.sort });
+      return [h(Design.TableRowGroup, { key: 'top', title: cur.title }, backRow()), controls('Search this list')].concat(listGroup('Items', list, { selectable: true, empty: cur.filter === 'favorites' ? 'Open a plugin and turn on Favorite' : 'Nothing new this week' }));
+    }
+    function aboutPage() {
+      var open = function (u) { RN.Linking.openURL(u).catch(function () { setMsg('Could not open ' + u); }); };
+      var stat = function (v, l) { return h(RN.View, { key: l, style: { width: '33%', alignItems: 'center', paddingVertical: 8 } }, h(Design.Text, { variant: 'heading-lg/semibold' }, String(v)), h(Design.Text, { variant: 'text-sm/medium', color: 'text-muted' }, l)); };
+      return [
+        h(Design.TableRowGroup, { key: 'top', title: 'Plugin Hub ' + PLUGIN_VERSION }, backRow(),
+          h(Design.TableRow, { label: AUTHOR_NAME, subLabel: 'Author', arrow: true, onPress: function () { open(AUTHOR_URL); } }),
+          h(Design.TableRow, { label: 'Source', subLabel: SOURCE_URL, arrow: true, onPress: function () { open(SOURCE_URL); } })),
+        h(Design.Card, { key: 'ov', border: 'strong', style: { paddingVertical: 8, paddingHorizontal: 12 } },
+          h(Design.Text, { variant: 'heading-md/semibold', style: { marginBottom: 4 } }, 'Overview'),
+          h(RN.View, { style: { flexDirection: 'row', flexWrap: 'wrap' } }, [stat(n.repos, 'Repositories'), stat(n.plugins, 'Plugins'), stat(n.themes, 'Themes'), stat(n.icons, 'Icons'), stat(n.installed, 'Installed'), stat(n.updates, 'Updates')])),
+        h(Design.Card, { key: 'sub', border: 'strong', style: { paddingVertical: 14, paddingHorizontal: 16, marginTop: 12 } },
+          h(Design.Text, { variant: 'heading-md/semibold' }, 'Want your repository in the list?'),
+          h(Design.Text, { variant: 'text-md/medium', color: 'text-muted', style: { marginTop: 4, marginBottom: 12 } }, 'Open an issue with the link and it will be added in the next update.'),
+          h(RN.View, { style: { flexDirection: 'row' } },
+            h(RN.View, { style: { flex: 1, marginRight: 8 } }, h(Design.Button, { text: 'Open GitHub', variant: 'primary', size: 'md', onPress: function () { open(SUBMIT_URL); } })),
+            h(RN.View, { style: { flex: 1 } }, h(Design.Button, { text: 'Copy link', variant: 'secondary', size: 'md', onPress: function () { copyText(SUBMIT_URL, setMsg); } })))),
+        !!msgS[0] && h(Design.TableRowGroup, { key: 'm' }, statusRow())
       ];
     }
     function repoPage() {
       var url = cur.url, rec = repoStore.get(slash(url)), inV = isBuiltIn(url) || valencedRepoUrls().some(function (a) { return sameRepo(a, url); });
       var saved = (c.savedRepos || []).some(function (x) { return sameRepo(x, url); });
-      var list = selectEntries(all.concat(browsed).filter(function (e) { return e.repo === slash(url); }), { q: qS[0], filter: 'all', kind: c.kind, sort: qS[0] ? 'relevance' : c.sort });
+      var list = selectEntries(all.concat(browsed).filter(function (e) { return e.repo === slash(url); }), { q: qS[0], filter: 'all', kind: 'all', sort: qS[0] && c.sort === 'default' ? 'relevance' : c.sort });
       return [
+        controls('Search this repository'),
         h(Design.TableRowGroup, { key: 'top', title: repoName(url) }, backRow(),
           row(url.replace(/^https:\/\//, ''), 'Tap to copy the address', function () { copyText(url, setMsg); }),
           rec && rec.description && row(rec.description),
@@ -1636,7 +1837,7 @@
           !isBuiltIn(url) && sw('inv', 'Added to Valenced', inV ? 'Plugins from it can be installed and updated' : 'Needed before you can install from it', inV, function (v) { (v ? addRepoToValenced(url) : removeRepoFromValenced(url)).then(function () { return refreshAll(true); }); }),
           !isBuiltIn(url) && !inV && sw('saved', 'Keep in my list', 'Browse it here without adding it to Valenced', saved, function (v) { var s = (c.savedRepos || []).filter(function (x) { return !sameRepo(x, url); }); if (v) s.push(slash(url)); set({ savedRepos: s }); setTimeout(function () { bump(); }, 0); }),
           rec && rec.entries.length > 0 && row('Scan this whole repository', 'Downloads every plugin once and checks it', function () { startScan(all.concat(browsed).filter(function (e) { return e.repo === slash(url); }), 'Scan of ' + repoName(url)); }),
-          searchBox(), statusRow()),
+          statusRow()),
         listGroup('Items', list, { selectable: true, empty: rec && rec.status === 'error' ? 'This repository could not be loaded' : 'Nothing here' })
       ];
     }
@@ -1788,7 +1989,7 @@
           statusRow())
       ];
     }
-    var pages = { home: homePage, discover: discoverPage, repos: reposPage, repo: repoPage, installed: installedPage, local: localPage, updates: updatesPage, plugin: pluginPage, scan: scanPage, scanDetail: scanDetailPage, settings: settingsPage };
+    var pages = { home: homePage, list: listPage, about: aboutPage, repo: repoPage, installed: installedPage, local: localPage, updates: updatesPage, plugin: pluginPage, scan: scanPage, scanDetail: scanDetailPage, settings: settingsPage };
     var body;
     try { body = (pages[cur.page] || homePage)(); }
     catch (err) { body = [h(Design.TableRowGroup, { key: 'err', title: 'Something went wrong' }, backRow(), row('This page could not be drawn', errText(err).slice(0, 200)), row('Copy error', null, function () { copyText(String(err && err.stack || err), setMsg); }))]; }
@@ -1800,7 +2001,7 @@
     exports.__test = {
       sha256: sha256, inflate: inflate, zipList: zipList, zipRead: zipRead, scanSource: scanSource, scanArchive: scanArchive, capDiff: capDiff, finalizeScan: finalizeScan,
       listEntries: listEntries, annotate: annotate, selectEntries: selectEntries, updateSnaps: updateSnaps, cleanAuthor: cleanAuthor, cmpVersion: cmpVersion, cleanCatalog: cleanCatalog,
-      hub: hub, repoStore: repoStore, refreshAll: refreshAll, allEntries: allEntries, availableUpdates: availableUpdates, installEntry: installEntry, updatePlugins: updatePlugins,
+      hub: hub, repoStore: repoStore, orderedRepoUrls: orderedRepoUrls, catalogRepos: function () { return catalogRepos; }, refreshAll: refreshAll, allEntries: allEntries, availableUpdates: availableUpdates, installEntry: installEntry, updatePlugins: updatePlugins,
       setStorage: function (s) { storageRef = s; }, Hub: Hub, readState: readState, vetBeforeInstall: vetBeforeInstall, scanMany: scanMany, lastScans: lastScans, loadRepo: loadRepo,
       toggleMany: toggleMany, uninstallPlugins: uninstallPlugins, installMany: installMany, putRepo: putRepo, trackedUrls: trackedUrls
     };
@@ -1832,7 +2033,7 @@
         cleanup(function () { offs.forEach(function (f) { try { f(); } catch (e) {} }); });
         var HubScreen = function (sp) {
           React.useLayoutEffect(function () { try { sp.navigation.setOptions({ title: 'Plugin Hub' }); } catch (e) {} }, []);
-          return h(Hub, { api: { jsonStorage: ctx.jsonStorage } });
+          return h(Hub, { api: { jsonStorage: ctx.jsonStorage }, navigation: sp.navigation });
         };
         var useTrailing = function () {
           var t = React.useState(0);

@@ -3,7 +3,7 @@
     exports.__test = {
       sha256: sha256, inflate: inflate, zipList: zipList, zipRead: zipRead, scanSource: scanSource, scanArchive: scanArchive, capDiff: capDiff, finalizeScan: finalizeScan,
       listEntries: listEntries, annotate: annotate, selectEntries: selectEntries, updateSnaps: updateSnaps, cleanAuthor: cleanAuthor, cmpVersion: cmpVersion, cleanCatalog: cleanCatalog,
-      hub: hub, repoStore: repoStore, refreshAll: refreshAll, allEntries: allEntries, availableUpdates: availableUpdates, installEntry: installEntry, updatePlugins: updatePlugins,
+      hub: hub, repoStore: repoStore, orderedRepoUrls: orderedRepoUrls, catalogRepos: function () { return catalogRepos; }, refreshAll: refreshAll, allEntries: allEntries, availableUpdates: availableUpdates, installEntry: installEntry, updatePlugins: updatePlugins,
       setStorage: function (s) { storageRef = s; }, Hub: Hub, readState: readState, vetBeforeInstall: vetBeforeInstall, scanMany: scanMany, lastScans: lastScans, loadRepo: loadRepo,
       toggleMany: toggleMany, uninstallPlugins: uninstallPlugins, installMany: installMany, putRepo: putRepo, trackedUrls: trackedUrls
     };
@@ -35,7 +35,7 @@
         cleanup(function () { offs.forEach(function (f) { try { f(); } catch (e) {} }); });
         var HubScreen = function (sp) {
           React.useLayoutEffect(function () { try { sp.navigation.setOptions({ title: 'Plugin Hub' }); } catch (e) {} }, []);
-          return h(Hub, { api: { jsonStorage: ctx.jsonStorage } });
+          return h(Hub, { api: { jsonStorage: ctx.jsonStorage }, navigation: sp.navigation });
         };
         var useTrailing = function () {
           var t = React.useState(0);
