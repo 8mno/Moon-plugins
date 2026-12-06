@@ -3,6 +3,30 @@
   "name": "Moon's Plugins",
   "description": "Moon's plugins for Valenced.",
   "plugins": {
+    "moon.plugin-hub": {
+      "name": "Plugin Hub",
+      "description": "Find, install and update plugins, themes and icons from every repository in one place, with a deep safety scan that checks downloads before you install.",
+      "author": "Moon",
+      "icon": "ic_browse_channel",
+      "versions": {
+        "0.1.0": {
+          "url": "https://8mno.github.io/Moon-plugins/Valenced/pool/moon.plugin-hub@0.1.0.zip",
+          "sha256": "730735748e53a30d879e702a763fc78ff0bf373aee065b661cf1c735453b164f",
+          "size": 36930,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        }
+      },
+      "channels": {
+        "latest": "0.1.0"
+      }
+    },
     "moon.quest-inspector": {
       "name": "Quest Inspector",
       "description": "See every quest your Discord client has (including hidden ones), get alerts for new quests, and accept quests from one place.",
