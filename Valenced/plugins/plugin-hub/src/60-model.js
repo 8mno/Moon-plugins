@@ -81,6 +81,8 @@
     return j === needle.length;
   }
   var SORTERS = {
+    'default': function (a, b) { return a.name.localeCompare(b.name); },
+    installed: function (a, b) { return (b.installed ? 1 : 0) - (a.installed ? 1 : 0) || a.name.localeCompare(b.name); },
     updated: function (a, b) { return (b.changedAt || b.firstAt) - (a.changedAt || a.firstAt) || a.name.localeCompare(b.name); },
     'new': function (a, b) { return b.firstAt - a.firstAt || a.name.localeCompare(b.name); },
     name: function (a, b) { return a.name.localeCompare(b.name); },
@@ -104,7 +106,7 @@
     });
     if (tokens.length) {
       rows = rows.map(function (e) { return { e: e, s: score(e, tokens) }; }).filter(function (x) { return x.s > 0; });
-      var sorter = opts.sort && opts.sort !== 'relevance' ? SORTERS[opts.sort] : null;
+      var sorter = opts.sort && opts.sort !== 'relevance' && opts.sort !== 'default' ? SORTERS[opts.sort] : null;
       rows.sort(function (a, b) { return b.s - a.s || (sorter ? sorter(a.e, b.e) : a.e.name.localeCompare(b.e.name)); });
       return rows.map(function (x) { return x.e; });
     }

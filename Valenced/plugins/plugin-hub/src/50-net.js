@@ -5,7 +5,7 @@
   var active = 0;
   var MAX_PARALLEL = 3;
   var INDEX_TTL = 10 * 60 * 1000;
-  var catalogRepos = [];          // suggestions from the remote catalog + built in ones
+  var catalogRepos = [];          // the repositories offered to everyone: src/repos.json, plus the optional online list
   var catalogAt = 0;
 
   function takeSlot() {
@@ -112,16 +112,21 @@
       if (!isObj(r) || out.length >= 100 || !validRepoUrl(r.url)) return;
       var kinds = {};
       if (isObj(r.kinds)) Object.keys(r.kinds).slice(0, 200).forEach(function (id) { if (KIND_WORDS[r.kinds[id]]) kinds[id.slice(0, 100)] = KIND_WORDS[r.kinds[id]]; });
-      out.push({ url: slash(r.url.trim()), name: str(r.name, 80), badges: Array.isArray(r.badges) ? r.badges.slice(0, 4).map(function (b) { return str(b, 24); }).filter(Boolean) : [], kinds: kinds });
+      out.push({ url: slash(r.url.trim()), name: str(r.name, 80), description: str(r.description, 200), source: /^https:\/\//.test(r.source || '') ? str(r.source, 300) : '', avatar: /^https:\/\//.test(r.avatar || '') ? str(r.avatar, 300) : '', badges: Array.isArray(r.badges) ? r.badges.slice(0, 4).map(function (b) { return str(b, 24); }).filter(Boolean) : [], kinds: kinds });
     });
     return out;
   }
+  catalogRepos = cleanCatalog(BUNDLED_REPOS);
+  var bundledCount = catalogRepos.length;
   function loadCatalog(force) {
-    if (!CATALOG_URL || !cfgNow().useCatalog) { catalogRepos = []; return Promise.resolve(catalogRepos); }
+    if (!CATALOG_URL || !cfgNow().useCatalog) return Promise.resolve(catalogRepos);
     if (!force && catalogAt && Date.now() - catalogAt < 6 * 3600000) return Promise.resolve(catalogRepos);
     return withTimeout(fetch(CATALOG_URL).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }), 15000, 'Catalog').then(function (body) {
       if (body.length > 300000) throw new Error('Catalog too large');
-      catalogRepos = cleanCatalog(JSON.parse(body));
+      var online = cleanCatalog(JSON.parse(body));
+      var base = catalogRepos.slice(0, bundledCount);
+      online.forEach(function (r) { if (!base.some(function (b) { return sameRepo(b.url, r.url); })) base.push(r); });
+      catalogRepos = base;
       catalogAt = Date.now();
       return catalogRepos;
     }).catch(function () { catalogAt = Date.now() - 6 * 3600000 + 5 * 60000; return catalogRepos; });

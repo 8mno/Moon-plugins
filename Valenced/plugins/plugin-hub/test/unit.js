@@ -1,5 +1,5 @@
 const fs=require('fs');const base=__dirname+'/../src/';
-const code=['00-header.js','10-util.js','20-sha256.js','30-zip.js','40-scanner.js','50-net.js','60-model.js'].map(f=>fs.readFileSync(base+f,'utf8')).join('')+';return {scanSource,scanArchive,capDiff,sha256,listEntries,annotate,selectEntries,updateSnaps,cleanAuthor,badgesOf,cleanCatalog,remoteEval};';
+const code='var __REPOS_JSON__={repos:[]};'+['00-header.js','10-util.js','20-sha256.js','30-zip.js','40-scanner.js','50-net.js','60-model.js'].map(f=>fs.readFileSync(base+f,'utf8')).join('')+';return {scanSource,scanArchive,capDiff,sha256,listEntries,annotate,selectEntries,updateSnaps,cleanAuthor,badgesOf,cleanCatalog,remoteEval};';
 const m=new Function('V',code)({});
 const assert=require('assert');
 // scanner rules

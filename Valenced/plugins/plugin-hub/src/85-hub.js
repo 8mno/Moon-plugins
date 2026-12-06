@@ -14,8 +14,18 @@
     add(BUILT_IN_URL);
     if (hub.state) hub.state.repos.forEach(function (r) { if (!r.internal) add(r.url); });
     (cfgNow().savedRepos || []).forEach(add);
+    catalogRepos.forEach(function (r) { add(r.url); });
     return urls;
   }
+  // the order of the main list: the repositories in repos.json as written, then the others, the built in one last
+  function orderedRepoUrls() {
+    var urls = trackedUrls(), out = [];
+    catalogRepos.forEach(function (r) { if (!isBuiltIn(r.url) && urls.some(function (u) { return sameRepo(u, r.url); })) out.push(slash(r.url)); });
+    urls.forEach(function (u) { if (!isBuiltIn(u) && !out.some(function (o) { return sameRepo(o, u); })) out.push(u); });
+    out.push(slash(BUILT_IN_URL));
+    return out;
+  }
+  function catalogInfo(url) { return catalogRepos.find(function (r) { return sameRepo(r.url, url); }) || null; }
   function kindsFor(url) {
     var found = catalogRepos.find(function (r) { return sameRepo(r.url, url); });
     return found ? found.kinds : {};
@@ -62,13 +72,14 @@
         var urls = trackedUrls();
         return Promise.all(urls.map(function (u) { return loadRepo(u, force, kindsFor(u)); }));
       }).then(function (recs) {
-        var c = cfgNow(), snaps = Object.assign({}, c.snaps), fresh = [], touched = false;
+        var c = cfgNow(), snaps = Object.assign({}, c.snaps), fresh = [], touched = false, watched = valencedRepoUrls().concat(c.savedRepos || []);
         recs.forEach(function (rec) {
+          if (rec.status === 'error') logProblem('load ' + hostOf(rec.url), rec.error);
           if (rec.status !== 'ok' || !rec.at) return;
           var u = updateSnaps(rec, snaps, Date.now());
           snaps[rec.url] = u.snap;
           if (u.baseline || u.fresh.length || u.updated.length) touched = true;
-          if (!u.baseline) u.fresh.forEach(function (e) { fresh.push(e); });
+          if (!u.baseline && watched.some(function (w) { return sameRepo(w, rec.url); })) u.fresh.forEach(function (e) { fresh.push(e); });
         });
         if (touched) saveCfg({ snaps: trimSnaps(snaps) });
         hub.error = '';

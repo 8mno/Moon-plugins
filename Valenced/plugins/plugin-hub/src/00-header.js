@@ -1,8 +1,14 @@
-  // ==================== EDIT HERE: where the list of known repositories comes from ====================
-  // A JSON file shaped like { "repos": [ { "url": "...", "name": "...", "badges": ["Official"], "kinds": { "id": "themes" } } ] }.
-  // It is only used to suggest repositories. Leave it empty to turn it off. The plugin works without it.
-  var CATALOG_URL = 'https://8mno.github.io/Moon-plugins/Valenced/catalog.json';
+  // ==================== EDIT HERE: the plugin's own details, shown on the info page ====================
+  var AUTHOR_NAME = 'Moon';
+  var AUTHOR_URL = 'https://github.com/8mno';
+  var SOURCE_URL = 'https://github.com/8mno/Moon-plugins/tree/main/Valenced/plugins/plugin-hub';
+  var SUBMIT_URL = 'https://github.com/8mno/Moon-plugins/issues/new';
+  // Optional: an online list shaped like src/repos.json, merged with the built-in one. Leave empty to turn it off.
+  var CATALOG_URL = '';
   // =====================================================================================================
+
+  // The repositories offered to everyone, written in src/repos.json and put here by build.js.
+  var BUNDLED_REPOS = __REPOS_JSON__;
 
   // Valenced evaluates this script before Discord's modules are ready (preInit), so nothing from the
   // valenced API is read while this file loads: every API object is resolved on first use.
@@ -27,21 +33,20 @@
     compact: false,
     scanBeforeInstall: true,   // scan every plugin from a repository that is not built in, before it is installed
     warnDuplicates: true,      // say when the same plugin exists in more than one repository
-    sort: 'updated',        // updated | new | name | size | repo
-    filter: 'all',          // all | notInstalled | installed | updates | favorites | recent
-    kind: 'all',            // all | plugins | themes | icons
+    sort: 'default',        // default | name | updated | new | installed
+    kind: 'plugins',        // plugins | themes | icons
+    noticeHidden: false,
     seenUpdates: [],        // "id@version" already announced
     seenNew: [],            // "repoUrl|id" already announced
     seeded: false,
     intro: false,
     useCatalog: true
   };
-  var SORTS = ['updated', 'new', 'name', 'size', 'repo'];
-  var FILTERS = ['all', 'notInstalled', 'installed', 'updates', 'favorites', 'recent'];
-  var KINDS = ['all', 'plugins', 'themes', 'icons'];
+  var SORTS = ['default', 'name', 'updated', 'new', 'installed'];
+  var KINDS = ['plugins', 'themes', 'icons'];
+  var KIND_LABEL = { plugins: 'Plugins', themes: 'Themes', icons: 'Icons' };
   var ALERT_MODES = ['all', 'new', 'updates', 'off'];
-  var SORT_LABEL = { updated: 'recently updated', 'new': 'newly added', name: 'name', size: 'smallest first', repo: 'repository', relevance: 'best match' };
-  var FILTER_LABEL = { all: 'everything', notInstalled: 'not installed', installed: 'installed', updates: 'has an update', favorites: 'favorites', recent: 'new or updated this week' };
+  var SORT_LABEL = { 'default': 'Default', name: 'A-Z', updated: 'Recently updated', 'new': 'Newest', installed: 'Installed first' };
   var ALERT_LABEL = { all: 'new and updated', 'new': 'new only', updates: 'updates only', off: 'off' };
   var WEEK = 7 * 86400000;
   var INDEX_MAX = 6 * 1024 * 1024;

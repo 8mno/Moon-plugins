@@ -3,7 +3,14 @@
 globalThis.__PH_TEST__ = true;
 const fs = require('fs'), path = require('path'), assert = require('assert'), cp = require('child_process'), crypto = require('crypto');
 const root = path.join(__dirname, '..', '..', '..');           // Valenced/
-const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+// the bundle is built here, with a test list of repositories in place of src/repos.json
+const reposFile = path.join(require('os').tmpdir(), 'ph-repos-' + process.pid + '.json');
+fs.writeFileSync(reposFile, JSON.stringify({ repos: [
+  { url: 'https://evil.example.io/', name: 'Shady Repo', description: 'Nothing to see', source: 'https://github.com/shady/repo', badges: ['Popular', 'Trusted'], kinds: { 'nice.theme': 'themes' } },
+  { url: 'http://insecure.example/', name: 'bad' },
+  { url: 'https://8mno.github.io/Moon-plugins/Valenced/', name: "Moon's Plugins", badges: ['Developer'] } ] }));
+process.env.PH_REPOS = reposFile;
+const src = require('../build.js').bundle();
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const BASE = 'https://8mno.github.io/Moon-plugins/Valenced/';
 const EVIL = 'https://evil.example.io/';
@@ -64,17 +71,17 @@ global.fetch = async (u) => {
   return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
 };
 global.XMLHttpRequest = class { open(m, u) { this.u = u; } send() { setTimeout(() => { const z = zips[this.u]; if (!z) { this.status = 404; return this.onload(); } this.status = 200; this.response = z.buffer.slice(z.byteOffset, z.byteOffset + z.byteLength); this.onload(); }, 0); } abort() {} };
-const el = (t, p, ...c) => ({ t, p: p || {}, c: c.flat(Infinity).filter(x => x !== false && x != null) });
+const el = (t, p, ...c) => typeof t === 'function' ? t(Object.assign({}, p || {}, { children: c })) : ({ t, p: p || {}, c: c.flat(Infinity).filter(x => x !== false && x != null) });
 // a tiny hooks runtime so the screen can be driven like on a phone
 let hookState = [], hookIdx = 0, effects = [], rerender = () => {};
 const React = { Fragment: 'FRAG', createElement: el, useLayoutEffect() {}, useEffect(fn) { const i = hookIdx++; if (!hookState[i]) { hookState[i] = { done: true }; effects.push(fn); } },
   useState(init) { const i = hookIdx++; if (!(i in hookState)) hookState[i] = init; return [hookState[i], v => { hookState[i] = typeof v === 'function' ? v(hookState[i]) : v; rerender(); }]; } };
 const V = {
   utils: { discord: { lookupGeneratedIconComponent: n => ({ n }) } },
-  react: { React, ReactNative: { ScrollView: 'SV', TextInput: 'TI', Share: { share() {} }, Alert: { alert() {} }, Linking: {}, Platform: { OS: 'android' }, Vibration: { vibrate() {} }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } } },
+  react: { React, ReactNative: { View: 'View', Image: 'Image', Pressable: 'Pressable', Dimensions: { get: () => ({ width: 400 }) }, ScrollView: 'SV', TextInput: 'TI', Share: { share() {} }, Alert: { alert() {} }, Linking: {}, Platform: { OS: 'android' }, Vibration: { vibrate() {} }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } } },
   externals: { ReactNativeClipboard: { Clipboard: { setString: s => log.push('clip ' + s.length) } } },
   modules: { native: { callNativeMethod: async (name, args) => { natives.push(name); if (!native[name]) throw new Error('no native ' + name); return { result: await native[name](args) }; } } },
-  discord: { design: { Design: { TableRowGroup: 'TRG', TableRow: 'TR', TableSwitchRow: 'TSR', AlertModal: 'AM', AlertActionButton: 'AAB', Text: 'TXT' } },
+  discord: { design: { Design: { Card: 'Card', Button: 'Button', IconButton: 'IconButton', TableRowGroup: 'TRG', TableRow: 'TR', TableSwitchRow: 'TSR', AlertModal: 'AM', AlertActionButton: 'AAB', Text: 'TXT' } },
     actions: { AlertActionCreators: { openAlert: (k, e, onDismiss) => popups.push(e) }, ToastActionCreators: { open: (k, o) => toasts.push(o.text) } }, modules: { settings: { onSettingsModulesLoaded: cb => { cb(); return () => {}; }, registerSettingsItem: (k, it) => { global.ROW = it; return () => {}; }, addSettingsItemToSection: () => () => {}, refreshSettings() {} } } },
   components: { Page: 'Page', SearchInput: 'SI' },
 };
@@ -107,33 +114,54 @@ const ok = (m) => console.log('  ok  ' + m);
   await exportsTest.refreshAll(true);
   const st = exportsTest.hub.state;
   assert(st.installed.has('moon.quest-inspector') && !st.installed.has('discord')); ok('reads installed plugins (internal ones left out)');
-  assert.equal(exportsTest.repoStore.size, 2 + 0); // moon + community ; evil repo is only a suggestion until looked up
+  assert.equal(exportsTest.repoStore.size, 3); // built-in + Moon + the repository from repos.json
   ok('loads tracked repositories: ' + [...exportsTest.repoStore.keys()].join(', '));
   assert(exportsTest.availableUpdates.has('moon.quest-inspector')); ok('finds the pending update');
 
+  const text = (l) => typeof l === 'string' ? l : l && l.c ? l.c.map(text).join('') : '';
+  const all = (t, pred, out = []) => { if (t && typeof t === 'object') { if (pred(t)) out.push(t); (t.c || []).forEach(x => all(x, pred, out)); Object.values(t.p || {}).forEach(v => { if (v && typeof v === 'object' && v.t) all(v, pred, out); }); } return out; };
+  const rowLabels = (t) => all(t, n => n.t === 'TR').map(n => text(n.p.label));
   tree = render();
-  assert(find(tree, /^Updates \(1\)/)); ok('home shows 1 update');
-  await press(/^Discover/);
-  assert(find(tree, /^Quest Inspector/)); ok('discover lists plugins: ' + labels(tree).filter(l => l.p.subLabel).map(l => l.p.label).join(', '));
-  const qi = labels(tree).filter(l => /^Quest Inspector/.test(l.p.label));
-  assert.equal(qi.length, 2, 'both Quest Inspector entries (Moon + lookalike)'); ok('lookalike name in another repository is listed too');
-  assert(/UPDATE 0\.9\.0/.test(qi[0].p.subLabel + qi[1].p.subLabel)); ok('update badge shown');
+  console.log('      home rows: ' + rowLabels(tree).slice(0, 12).join(' | '));
+  assert(rowLabels(tree).some(l => /^Updates \(1\)/.test(l))); ok('home: updates card shows 1');
+  assert.equal(exportsTest.catalogRepos().length, 2); ok('repos.json is bundled and the http:// entry is dropped');
+  const repoRowsNow = () => all(tree, n => n.t === 'Pressable' && /^https:/.test(n.p.key || ''));
+  assert.deepEqual(repoRowsNow().map(r => r.p.key), ['https://evil.example.io/', 'https://8mno.github.io/Moon-plugins/Valenced/', COMMUNITY]); ok('repository list: repos.json order, the built-in repository last');
+  const moonRow = repoRowsNow()[1].c[0], shadyRow = repoRowsNow()[0].c[0];
+  assert(moonRow.p.label.t === 'TXT' && /4ADE80/i.test(JSON.stringify(moonRow.p.label.p.style))); ok('added repository name is green');
+  assert(!all(moonRow.p.trailing, n => n.t === 'Button' && n.p.text === 'Add').length && all(shadyRow.p.trailing, n => n.t === 'Button' && n.p.text === 'Add').length); ok('only repositories not added to Valenced have an Add button');
+  assert(all(tree, n => n.t === 'Card').length >= 2); ok('notice card and stats card are drawn');
+  const stats = text(all(tree, n => n.t === 'Card')[1]); console.log('      stats: ' + stats); assert(/Repositories/.test(stats) && /Plugins/.test(stats) && /Themes/.test(stats) && /Icons/.test(stats));
 
-  // look up the shady repository from the "add" box
-  await press(/Back$/); await press(/^Repositories/);
-  assert(find(tree, /Shady Repo/), 'suggested repo'); ok('suggested repositories come from the catalog (the http:// entry is dropped)');
-  assert(!find(tree, /\bbad\b/));
-  await press(/^Shady Repo/);
-  assert(find(tree, /^Free Nitro/) && find(tree, /^Nice Theme/)); ok('browsing a repository before adding it');
+  // quick add from the list
+  await all(tree, n => n.t === 'Button' && n.p.text === 'Add')[0].p.onPress(); await settle();
+  assert(/Add unofficial repository/.test(lastPopup())); await popupPress('I understand'); await settle(100); tree = render();
+  assert(valencedRepos.some(r => r.url.includes('evil.example.io') && r.enabled)); ok('Add on the card adds the repository to Valenced after a warning');
+  assert(!all(repoRowsNow()[0].c[0].p.trailing, n => n.t === 'Button' && n.p.text === 'Add').length); ok('card updates after adding');
+
+  // tabs: themes
+  const tab = all(tree, n => n.t === 'Pressable' && n.p.key === 'themes')[0]; assert(tab); tab.p.onPress(); await settle(); tree = render();
+  assert.deepEqual(repoRowsNow().map(r => r.p.key), ['https://evil.example.io/']); ok('Themes tab lists only repositories that have themes');
+
+  // search
+  const si = all(tree, n => n.t === 'SI')[0]; assert(si && /Search plugins and repositories/.test(si.p.placeholder)); si.p.onChange('quest'); await settle(); tree = render();
+  assert(rowLabels(tree).filter(l => /^Quest Inspector/.test(l)).length === 2); ok('search finds plugins across repositories (Moon + lookalike)');
+  all(tree, n => n.t === 'SI')[0].p.onChange('shady'); await settle(); tree = render();
+  assert(repoRowsNow().length === 1); ok('search also finds repositories');
+  all(tree, n => n.t === 'SI')[0].p.onChange(''); await settle(); tree = render();
+
+  // info page
+  await all(tree, n => n.t === 'Button' && n.p.text === 'i')[0].p.onPress(); await settle(); tree = render();
+  assert(rowLabels(tree).includes('Moon') && /Want your repository/.test(text(all(tree, n => n.t === 'Card').map(text).join(' ')))); ok('info button opens author, source, overview and submit card');
+  await press(/Back$/);
+
+  // repository page for a repository, then a plugin
+  await all(tree, n => n.t === 'Pressable' && n.p.key === 'https://evil.example.io/')[0].p.onPress(); await settle(); tree = render();
+  assert(find(tree, /^Free Nitro/) && find(tree, /^Nice Theme/)); ok('repository page lists its items');
   assert(/theme/.test(find(tree, /^Nice Theme/).p.subLabel)); ok('catalog "kinds" and index "kind" mark themes');
-
-  // installing from a repository that is not added: the user is told to add it first
   await press(/^Free Nitro/);
-  await press(/^Install v/);
-  assert(/Add the repository first/.test(lastPopup())); await popupPress('Close'); ok('install needs the repository added first');
 
   // add the repo, then install the dangerous plugin: scan must stop it
-  valencedRepos.push({ url: EVIL, enabled: true });
   const before = installed.length;
   await exportsTest.refreshAll(true);
   tree = render(); await press(/^Install v/);
